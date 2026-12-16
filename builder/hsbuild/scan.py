@@ -52,6 +52,15 @@ def scan(path, hash_eboot=True):
     info = {"source": src.describe(), "kind": src.kind}
     enc = src.encryption()
     info["encryption"] = enc
+    key_problem = ""
+    if enc == "encrypted":              # unlock it with the disc key when there is one, then check it fully
+        from .decrypt import open_encrypted_iso
+        try:
+            src = open_encrypted_iso(path)
+            enc = "none"
+            info.update(encryption="encrypted, unlocked with the disc key", kind=src.kind)
+        except RuntimeError as e:
+            key_problem = str(e)
 
     title = None
     if src.exists("PS3_DISC.SFB"):
@@ -80,7 +89,7 @@ def scan(path, hash_eboot=True):
                        "Use your disc, or a copy made from the disc rather than from the PS3's hard drive.", **info)
     if enc == "encrypted":
         return Verdict("encrypted", True, "This is an encrypted disc image. It will be unlocked with your disc's key first.",
-                       "Put the disc's key file next to the .iso, with the same name and .dkey at the end.",
+                       key_problem or "Put the disc's key file next to the .iso, with the same name and .dkey at the end.",
                        **info, needs_disc_key=True)
     if enc == "damaged":
         return Verdict("damaged", False, "This disc image is damaged: its files can't be read.",

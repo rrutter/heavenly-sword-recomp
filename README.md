@@ -20,9 +20,49 @@ bit for bit against the original code path before they are switched on.
 
 Status: playable start to finish on the PS5 and on Windows.
 
-## Building
+## What you need
 
-You need your own disc (or a dump of it) of the US version 1.00, BCUS98132.
+- **Your own copy of the game**: US disc BCUS98132, version 1.00, as a folder (PS3_GAME inside), a
+  decrypted .iso, or an encrypted .iso with its `.dkey` file next to it (same name). The builder
+  checks it against known copies (hashes only) and stops on any other version or a modified copy.
+  The 1.10 update and other regions are not supported yet.
+- **A 64-bit PC**: Windows 10 or 11 (Linux builder coming), about 30 GB free, 8 GB of memory or
+  more, and a graphics card with Vulkan (any recent NVIDIA, AMD or Intel driver).
+- **No internet connection during the build.** Nothing is downloaded while building: every
+  tool and library comes with the builder (or, for the source route below, you install it
+  yourself first).
+
+## Building (one-zip builder, Windows)
+
+Unzip **HeavenlySwordBuilder.zip** anywhere, double-click **Heavenly Sword Builder.cmd**, and
+follow the page it opens in your browser (served on 127.0.0.1 only, never on the network):
+
+1. It checks your copy.
+2. It decrypts the game's program from your copy (`decryption/`: removable; without it,
+   decrypt with RPCS3 first and pass the EBOOT.elf it makes).
+3. It translates the program's code to C with the scripts in this repository.
+4. It compiles it for your PC.
+5. It installs the game with a **Play Heavenly Sword** launcher.
+
+About 10 to 15 minutes on a recent 8-core PC. The game only ever exists on your machine.
+
+What the zip contains (about 640 MB, no game files):
+
+| Part | What for | Licence |
+| --- | --- | --- |
+| This repository and its three submodules | The port, the builder | MIT (third-party parts below keep theirs) |
+| Python 3.14 (embeddable) + pycryptodome | Runs the builder and the decryption | PSF / BSD and public domain |
+| llvm-mingw (LLVM 22.1.3, x86-64 only) | The C/C++ compiler | Apache 2.0 with LLVM exception; mingw-w64: ZPL and others |
+| CMake 4.5, Ninja 1.13 | Build system | BSD 3-Clause / Apache 2.0 |
+| glslang (static libraries) | Translates the game's shaders for Vulkan | BSD 3-Clause and others |
+| Vulkan-Headers 1.4.363 | Vulkan API headers | Apache 2.0 / MIT |
+
+## Building from source
+
+Install yourself: git, Python 3.11 or newer with `pycryptodome` (`pip install pycryptodome`),
+CMake 3.24+, Ninja, and either Visual Studio 2022 with its clang-cl and the Vulkan SDK
+(Windows) or llvm-mingw 22.1.3 plus glslang (Windows), or clang plus the Vulkan headers and
+glslang (Linux). Then:
 
 ```
 git clone --recursive https://github.com/rrutter/heavenly-sword-recomp
@@ -30,16 +70,7 @@ cd heavenly-sword-recomp
 python -I builder/hsbuild_cli.py gui
 ```
 
-The builder opens a page in your browser (served on 127.0.0.1 only) and walks through it:
-
-1. It checks your copy (a game folder, a plain or encrypted .iso) against a list of known copies (hashes only).
-2. It decrypts the game's program from your copy (`decryption/`, removable: without it, decrypt with RPCS3 and pass `--elf`).
-3. It translates the program's code to C with the scripts in this repository.
-4. It compiles it for this PC (Windows: llvm-mingw or Visual Studio's clang-cl; Linux: clang).
-5. It installs the game with a "Play Heavenly Sword" launcher.
-
 The same steps without the window: `python -I builder/hsbuild_cli.py build <your copy> --work <dir> --install <dir>`.
-A one-zip download with the compiler and Python inside is on the way.
 
 ## Repository layout
 
@@ -56,4 +87,6 @@ A one-zip download with the compiler and Python inside is on the way.
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Third-party parts keep their own licences: ps3recomp (MIT),
-the ATRAC3 decoders from PPSSPP/ffmpeg (LGPL-2.1+), SMAA (MIT).
+the ATRAC3 decoders from PPSSPP/ffmpeg (LGPL-2.1+, in `ps3recomp/third_party/at3_standalone`),
+SMAA (MIT). The program the builder makes is for your own use: it contains code translated from
+your copy of the game and must not be shared.

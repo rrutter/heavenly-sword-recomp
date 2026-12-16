@@ -31,7 +31,7 @@ def cmd_scan(a, verify=False):
     print(v)
     print(json.dumps(v.as_dict(), indent=1))
     if verify and v.ok and v.info.get("copy"):
-        src = open_source(a.source)
+        src = open_encrypted_iso(a.source) if v.info.get("kind") == "iso-encrypted" else open_source(a.source)
         bad, missing = scanmod.verify_files(src, v.info["copy"], progress("checking"))
         print("files: %d damaged, %d missing" % (len(bad), len(missing)))
         for p in (bad + missing)[:20]:
@@ -41,6 +41,9 @@ def cmd_scan(a, verify=False):
 
 
 def cmd_build(a):
+    if a.toolchain == "auto":
+        from .gui import default_toolchain
+        a.toolchain = default_toolchain()
     work = os.path.abspath(a.work)
     log = Log(os.path.join(work, "build.log"))
     steps = Steps(work, log)
@@ -48,7 +51,8 @@ def cmd_build(a):
     log.info(str(v))
     if not v.ok:
         return 1
-    src = open_encrypted_iso(a.source) if v.code == "encrypted" else open_source(a.source)
+    encrypted = v.code == "encrypted" or v.info.get("kind") == "iso-encrypted"
+    src = open_encrypted_iso(a.source) if encrypted else open_source(a.source)
     # an encrypted image: the quick scan cannot fingerprint the EBOOT; the decrypt step checks the ELF's hash
     kc = scanmod.known()
     copy = next(c for c in kc["copies"] if c["id"] == (v.info.get("copy") or "BCUS98132-1.00"))
@@ -59,8 +63,15 @@ def cmd_build(a):
     lifter = Lifter(elf, work, log=log)
     from .pipeline import REPO
     import subprocess
-    rev = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    srev = subprocess.run(["git", "-C", lifter.sdk, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    from . import __version__
+
+    def git_rev(d):          # no git on a player's PC: the builder's own version stands in
+        try:
+            return subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        except OSError:
+            return ""
+    rev = git_rev(REPO) or __version__
+    srev = git_rev(lifter.sdk) or __version__
     steps.run("lift_ppu", fingerprint(vd["ppu"], rev, srev), lambda: lifter.ppu(vd))
     steps.run("lift_spu", fingerprint(vd["spu"], rev, srev), lambda: lifter.spu(vd))
 
@@ -98,7 +109,8 @@ def main():
     p.add_argument("--work", required=True)
     p.add_argument("--install")
     p.add_argument("--elf", help="an EBOOT.elf you decrypted yourself (when the decryption module is absent)")
-    p.add_argument("--toolchain", default="msvc", choices=["msvc", "llvm-mingw", "clang"])
+    p.add_argument("--toolchain", default="auto", choices=["auto", "msvc", "llvm-mingw", "clang"],
+                   help="auto: the bundled llvm-mingw when there is a tools folder, else Visual Studio (Linux: clang)")
     p.add_argument("--march", default="")
     p.add_argument("--jobs", type=int)
     p.add_argument("--no-install-files", action="store_true")

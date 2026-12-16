@@ -82,6 +82,14 @@ class IsoSource:
         pvd = self._sectors(16, 1)
         if pvd[1:6] != b"CD001" or pvd[0] != 1:
             raise SourceError("not an ISO 9660 disc image")
+        self.joliet = False
+        for v in range(17, 32):           # Joliet volume: the real names (the primary volume's are
+            sd = self._sectors(v, 1)      # upper-cased, '#' -> '_', cut at 31 characters)
+            if not sd or sd[0] == 255 or sd[1:6] != b"CD001":
+                break
+            if sd[0] == 2 and sd[88:90] == b"%/" and sd[90:91] in (b"@", b"C", b"E"):
+                pvd, self.joliet = sd, True
+                break
         self._walk(pvd[156:156 + 34], "")
 
     def _sectors(self, lba, n):
@@ -103,7 +111,8 @@ class IsoSource:
             name = r[33:33 + nl]
             if name in (b"\0", b"\1"):
                 continue
-            name = name.decode("ascii", "replace").split(";", 1)[0]
+            name = (name.decode("utf-16-be", "replace") if self.joliet else
+                    name.decode("ascii", "replace")).split(";", 1)[0]
             flags = r[25]
             full = prefix + name
             if flags & 2:
