@@ -1,0 +1,93 @@
+"""Install: put the finished build where the player can play it.
+
+<install>/
+  HeavenlySword.exe          the build (made on this machine from the player's copy)
+  game/EBOOT.elf             the decrypted EBOOT (the runtime reads the game's data segments from it)
+  disc/PS3_DISC.SFB, disc/PS3_GAME/...   the game files (hard links when on the same drive, else copies)
+  play/                      the working folder: saves (play/gamedata/dev_hdd0/...), log, settings
+  Play Heavenly Sword.cmd    (Windows) / play.sh (Linux): sets the disc path and starts the game
+  hs-env.txt                 optional settings, NAME=value per line (e.g. HS_SHOW_FPS=1)
+
+Nothing here is ever uploaded; the folder holds the player's own game, so it stays on their machine.
+"""
+import os, shutil, stat
+
+LAUNCH_CMD = r"""@echo off
+rem Heavenly Sword (native build made on this PC from your own copy)
+setlocal EnableDelayedExpansion
+set "HERE=%~dp0"
+set "PS3_VFS_ROOT=%HERE%disc"
+set "PS3_STDIO_UNBUFFERED=1"
+if exist "%HERE%hs-env.txt" (
+  for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%HERE%hs-env.txt") do set "%%a=%%b"
+)
+if not exist "%HERE%play" mkdir "%HERE%play"
+cd /d "%HERE%play"
+"%HERE%HeavenlySword.exe" "%HERE%game\EBOOT.elf" "%HERE%disc" > "%HERE%play\play.log" 2>&1
+"""
+
+LAUNCH_SH = """#!/bin/sh
+# Heavenly Sword (native build made from your own copy)
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export PS3_VFS_ROOT="$HERE/disc" PS3_STDIO_UNBUFFERED=1
+if [ -f "$HERE/hs-env.txt" ]; then
+  while IFS='=' read -r k v; do case "$k" in ''|'#'*) ;; *) export "$k=$v";; esac; done < "$HERE/hs-env.txt"
+fi
+mkdir -p "$HERE/play" && cd "$HERE/play"
+exec "$HERE/HeavenlySword" "$HERE/game/EBOOT.elf" "$HERE/disc" > "$HERE/play/play.log" 2>&1
+"""
+
+ENV_TEMPLATE = """# Heavenly Sword settings: NAME=value, one per line. Lines starting with # are ignored.
+# HS_SHOW_FPS=1
+"""
+
+
+def _place(src_open, src_size, dst, link_from=None):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.exists(dst) and os.path.getsize(dst) == src_size:
+        return
+    if link_from:
+        try:
+            if os.path.exists(dst):
+                os.remove(dst)
+            os.link(link_from, dst)
+            return
+        except OSError:
+            pass
+    with src_open() as fi, open(dst + ".part", "wb") as fo:
+        shutil.copyfileobj(fi, fo, 8 << 20)
+    os.replace(dst + ".part", dst)
+
+
+def install_game_files(src, files, dest, cb=None):
+    """Copy (or hard-link) every listed disc file from the GameSource into dest/disc."""
+    total = sum(src.size(p) for p in files)
+    done = 0
+    for p in files:
+        n = src.size(p)
+        link = os.path.join(src.root, p) if getattr(src, "kind", "") == "folder" else None
+        _place(lambda p=p: src.open(p), n, os.path.join(dest, "disc", *p.split("/")), link)
+        done += n
+        if cb:
+            cb(done, total, p)
+
+
+def install_build(exe, elf, dest):
+    os.makedirs(os.path.join(dest, "game"), exist_ok=True)
+    win = exe.lower().endswith(".exe")
+    target = os.path.join(dest, "HeavenlySword.exe" if win else "HeavenlySword")
+    shutil.copy2(exe, target)
+    shutil.copy2(elf, os.path.join(dest, "game", "EBOOT.elf"))
+    if win:
+        with open(os.path.join(dest, "Play Heavenly Sword.cmd"), "w", newline="\r\n") as f:
+            f.write(LAUNCH_CMD)
+    else:
+        p = os.path.join(dest, "play.sh")
+        with open(p, "w", newline="\n") as f:
+            f.write(LAUNCH_SH)
+        os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    envp = os.path.join(dest, "hs-env.txt")
+    if not os.path.exists(envp):
+        with open(envp, "w") as f:
+            f.write(ENV_TEMPLATE)
+    return target

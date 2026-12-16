@@ -1,0 +1,5 @@
+# leakscan.py reviewed exceptions for the ps3recomp SDK fork: <glob> <check|*>  # reason
+tools/ppu_lifter.py               lifted    # the lifter itself (upstream): its output template carries the banner
+tools/spu_lifter.py               lifted    # same
+libs/network/cellNetCtl.c         personal  # upstream's generic fallback address (192.168.1.x), no one's network
+libs/video/rsx_fp_decompiler.c    personal  # "exec_if_lt@18": a bit-field note, not an e-mail address

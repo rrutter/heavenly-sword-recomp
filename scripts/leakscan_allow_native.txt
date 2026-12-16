@@ -1,0 +1,3 @@
+# leakscan.py reviewed exceptions for the hs-native export (kernels at the tree root): <glob> <check|*>  # reason
+hs_bs_kernel.c              lifted  # hand-written kernel: uses the SPU helper calls by design
+hs_fmod_native_mixloops.c   lifted  # hand-written kernel: same

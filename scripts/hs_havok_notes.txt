@@ -1,0 +1,10 @@
+# What Havok's SPU functions are, where it is clear (Russ, 2026-12-06: comment what we touch).
+# Lines: <image tag> <addr hex> <note>. The native-tree generator (spu_native_tree_v2.py --notes)
+# copies each note above its tree and beside every inlined copy's label.
+# Images: 71a901c9 = Havok collide task, 00cf582e = Havok integrate task (docs/spu_roles.md).
+71a901c9 1ACF8 unsigned 32-bit divide (clz-normalised shift-subtract loop, continues at 0x1AD20); halts on divide by zero
+71a901c9 244FC unsigned 32-bit divide (same routine as 0x1ACF8, second copy; continues at 0x24528)
+71a901c9 1C490 hkSemaphore acquire on a lock line: GETLLAR, decrement the count, PUTLLC, retry; waits at 0x1C530 when the count is 0
+71a901c9 1C530 wait for a lock-line-lost event (RdEventStat / WrEventAck), then retry the semaphore
+00cf582e B360 hkSemaphore acquire on a lock line (integrate's copy of 71a901c9 0x1C490)
+00cf582e B400 wait for a lock-line-lost event (integrate's copy of 71a901c9 0x1C530)

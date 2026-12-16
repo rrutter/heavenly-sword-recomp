@@ -1,0 +1,2 @@
+# leakscan.py reviewed exceptions for the hs-decrypt export: <glob> <check|*>  # reason
+hs_decrypt/keys.json        key     # the public PS3 decryption keys (as in RPCS3's key_vault); Russ chose to ship them in this removable module

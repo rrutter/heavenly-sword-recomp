@@ -1,0 +1,134 @@
+"""Lift: the decrypted EBOOT -> the generated C/C++ the build compiles, with the project's own scripts.
+
+Same steps, same order as scripts/lift.sh, scripts/lift_jobmods.sh, scripts/promote_hot_jobs.sh and
+the *_native_gen.sh tree generators, driven from the version file (builder/data/<copy>.json) instead
+of addresses typed into shell scripts. Output goes to <work>/recompiled and <work>/spu_extra; the
+repo's own port/recompiled and port/spu_extra are never touched.
+"""
+import glob, json, os, re, shutil, subprocess, sys, time
+
+from .steps import Log
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+_NINJA = re.compile(r"^\[(\d+)/(\d+)\] ")
+DATA = os.path.join(REPO, "builder", "data")
+
+
+def version_data(name):
+    with open(os.path.join(DATA, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+class Lifter:
+    def __init__(self, elf, work, sdk=None, log=None, python=None):
+        self.elf = os.path.abspath(elf)
+        self.work = os.path.abspath(work)
+        self.sdk = sdk or os.path.join(REPO, "ps3recomp")
+        self.py = python or sys.executable
+        self.log = log or Log(None)
+        self.rec = os.path.join(self.work, "recompiled")
+        self.ana = os.path.join(self.work, "analysis")
+        self.extra = os.path.join(self.work, "spu_extra")
+
+    def run(self, *args, env=None, script=True):
+        cmd = [self.py, "-I"] + [str(a) for a in args] if script else [str(a) for a in args]
+        if env is not None and not script:
+            e = env                                   # a whole environment (a toolchain's)
+        else:
+            e = dict(os.environ)
+            e.update(env or {})
+        self.log.cmd(cmd)
+        # streamed line by line: the log grows while a long step runs, and a build tool's
+        # "[n/m]" lines become progress for the window
+        p = subprocess.Popen(cmd, cwd=REPO, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        lines, last = [], 0.0
+        for raw in p.stdout:
+            ln = raw.decode("utf-8", "replace").rstrip("\r\n")
+            lines.append(ln)
+            self.log.out(ln)
+            m = _NINJA.match(ln)
+            if m and time.time() - last > 2:
+                last = time.time()
+                print("  compiling %5.1f%%" % (100.0 * int(m.group(1)) / max(int(m.group(2)), 1)), flush=True)
+        rc = p.wait()
+        out = "\n".join(lines)
+        if rc:
+            raise RuntimeError("step failed (%d): %s\n%s" % (rc, " ".join(cmd[1:4]), out[-3000:]))
+        return out
+
+    def tool(self, name):
+        return os.path.join(self.sdk, "tools", name)
+
+    def script(self, name):
+        return os.path.join(REPO, "scripts", name)
+
+    # ---------------------------------------------------------------- PPU
+    def ppu(self, vd):
+        for d in (self.rec, self.ana):
+            if os.path.isdir(d):
+                shutil.rmtree(d)
+            os.makedirs(d)
+        self.run(self.tool("ppu_loader.py"), self.elf, "-o", self.ana + os.sep)
+        fj = os.path.join(self.ana, "EBOOT.functions.json")
+        self.run(self.script("add_functions.py"), fj)
+        self.run(self.tool("ppu_lifter.py"), self.elf, "--functions", fj,
+                 "--hle-stubs", os.path.join(self.ana, "EBOOT.imports.json"), "-o", self.rec + os.sep)
+        self.run(self.tool("gen_hle_nids.py"), "--all", "--out", os.path.join(self.rec, "ppu_hle_nids.cpp"))
+        for g in vd["ppu"]["hook_groups"]:
+            if g.get("override"):
+                self.run(self.script("hook_lifted.py"), self.rec, "--override", *g["override"])
+            if g.get("hook"):
+                self.run(self.script("hook_lifted.py"), self.rec, *g["hook"])
+        self.run(self.script("inline_toc_stubs.py"), self.rec)
+        cpp = sorted(glob.glob(os.path.join(self.rec, "ppu_recomp_*.cpp")))
+        for s in ("cr_locals.py", "spr_locals.py", "nv_check.py", "nv_locals.py"):
+            self.run(self.script(s), *cpp)
+        self.run(self.script("replay_points.py"), self.rec)
+        for name in vd["ppu"].get("defines_on", []):     # switches the generated files carry, on by default
+            for p in cpp:
+                with open(p, "rb") as f:
+                    s = f.read()
+                old = b"#ifndef %s\r\n#define %s 0" % (name.encode(), name.encode())
+                if old not in s:
+                    old = b"#ifndef %s\n#define %s 0" % (name.encode(), name.encode())
+                if old in s:
+                    with open(p, "wb") as f:
+                        f.write(s.replace(old, old[:-1] + b"1", 1))
+
+    # ---------------------------------------------------------------- SPU
+    def jobmods(self, out, vd):
+        env = {"LBP_JOBMOD_EXTRA_FUNCS_" + k: v for k, v in vd["spu"]["jobmod_extra_funcs"].items()}
+        self.run(self.tool("lift_jobmods.py"), "--engine-elf", self.elf, "--out", os.path.join(out, "jobmods"),
+                 "--register", os.path.join(out, "jobmods_register.c"), "--symbol-prefix", "hs",
+                 "--merge-chunks", "--const-bi", env=env)
+
+    def spu(self, vd):
+        plain = os.path.join(self.work, "spu_plain")
+        for d in (self.extra, plain):
+            if os.path.isdir(d):
+                shutil.rmtree(d)
+            os.makedirs(d)
+        self.run(self.script("lift_pm.py"), self.elf, self.extra)
+        self.jobmods(self.extra, vd)
+        for d in sorted(glob.glob(os.path.join(self.extra, "jobmods", "jobmod_*"))):
+            self.run(self.script("spu_promote_regs.py"), os.path.join(d, "spu_recomp.c"), "--all")
+        self.jobmods(plain, vd)                     # the trees are made from a plain lift
+        for t in vd["spu"]["trees"]:
+            mod = os.path.join("jobmods", t["module"])
+            tree = os.path.join(self.extra, mod, "nt_tree.c")
+            self.run(self.script("spu_native_tree_jm.py"), os.path.join(plain, mod, "spu_recomp.c"), tree,
+                     "--against", os.path.join(self.extra, mod, "spu_recomp.c"), *t["roots"])
+            self.run(self.script("jm_tree_patch.py"), "rename:" + t["name"], tree)
+            if t.get("kernel_gen") == "anim":
+                with open(tree, encoding="utf-8") as f:
+                    has = "\n    L_10EE8:;\n" in f.read()
+                if has:
+                    self.run(self.script("anim_kernel_gen.py"), tree, os.path.join(self.extra, mod, "hs_anim_k10ee8.c"))
+            for p in t.get("patches", []):
+                self.run(self.script("jm_tree_patch.py"), p, tree)
+        shutil.rmtree(plain, ignore_errors=True)
+
+    def lift(self, vd):
+        self.ppu(vd)
+        self.spu(vd)

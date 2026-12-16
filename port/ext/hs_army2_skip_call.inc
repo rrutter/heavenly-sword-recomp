@@ -1,0 +1,1 @@
+{ extern int hs_army2_skip; extern u128 hs_army2_skip_fn(spu_context*, u128, u128, u128, u128, u128, u128, u128); if (hs_army2_skip) r_7 = hs_army2_skip_fn(ctx, r_7, r_41, r_10, r_11, r_29, r_43, r_12); }

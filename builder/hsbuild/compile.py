@@ -1,0 +1,162 @@
+"""Compile the lifted output with CMake + Ninja.
+
+Toolchains:
+  msvc       Visual Studio's clang-cl + Windows SDK (what the project has used so far; a developer
+             setup, not redistributable)
+  llvm-mingw the free, bundleable Windows toolchain the player builder ships (in progress)
+  clang      Linux / WSL clang + system libraries
+
+The march is the public baseline unless `march` is given (the project's own play build uses znver5).
+"""
+import glob, os, shutil, subprocess
+
+from .pipeline import REPO
+
+
+def _vswhere():
+    p = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                     "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    if os.path.isfile(p):
+        r = subprocess.run([p, "-latest", "-products", "*", "-property", "installationPath"],
+                           capture_output=True, text=True)
+        path = r.stdout.strip().splitlines()
+        if path:
+            return path[0]
+    for c in glob.glob(r"C:\Program Files\Microsoft Visual Studio\*\*"):
+        if os.path.isfile(os.path.join(c, "VC", "Auxiliary", "Build", "vcvars64.bat")):
+            return c
+    return None
+
+
+def msvc_env():
+    vs = _vswhere()
+    if not vs:
+        raise RuntimeError("Visual Studio with the C++ tools was not found")
+    bat = os.path.join(vs, "VC", "Auxiliary", "Build", "vcvars64.bat")
+    r = subprocess.run('cmd /s /c ""%s" -arch=x64 >nul && set"' % bat, capture_output=True, text=True, shell=False)
+    env = {}
+    for ln in r.stdout.splitlines():
+        if "=" in ln:
+            k, v = ln.split("=", 1)
+            env[k] = v
+    extra = [os.path.join(vs, "VC", "Tools", "Llvm", "x64", "bin"),
+             os.path.join(vs, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja"),
+             os.path.join(vs, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "CMake", "bin")]
+    key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    env[key] = ";".join(extra) + ";" + env.get(key, "")
+    return env
+
+
+def tools_dir():
+    """The bundled tools: HSBUILD_TOOLS, else a tools folder next to the source folder (the builder zip)."""
+    t = os.environ.get("HSBUILD_TOOLS") or os.path.join(os.path.dirname(REPO), "tools")
+    return t if os.path.isdir(t) else None
+
+
+def _tool(name):
+    """A bundled tool folder (llvm-mingw-*, cmake-*, ninja, glslang-mingw, vulkan-headers) or None."""
+    t = tools_dir()
+    if not t:
+        return None
+    hits = sorted(glob.glob(os.path.join(t, name)))
+    return hits[-1] if hits else None
+
+
+def mingw_env():
+    """PATH with llvm-mingw, CMake and Ninja: bundled ones first, then Visual Studio's CMake/Ninja, then PATH."""
+    env = dict(os.environ)
+    tc = _tool("llvm-mingw-*")
+    if not tc:
+        raise RuntimeError("llvm-mingw was not found (tools folder: %s)" % (tools_dir() or "none"))
+    extra = [os.path.join(tc, "bin")]
+    for name, sub in (("cmake-*", "bin"), ("ninja*", "")):
+        d = _tool(name)
+        if d:
+            extra.append(os.path.join(d, sub) if sub else d)
+    vs = _vswhere() if os.name == "nt" else None
+    if vs:
+        extra += [os.path.join(vs, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "CMake", "bin"),
+                  os.path.join(vs, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja")]
+    key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    env[key] = os.pathsep.join(extra) + os.pathsep + env.get(key, "")
+    env.pop("VULKAN_SDK", None)     # its libraries are for the MSVC ABI
+    return env
+
+
+def configure_args(lifter, vd, build_dir, toolchain, march, jobs=None):
+    args = ["-S", os.path.join(REPO, "port"), "-B", build_dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+            "-DPS3RECOMP_DIR=" + lifter.sdk.replace("\\", "/"),
+            "-DRECOMP_DIR=" + lifter.rec.replace("\\", "/"),
+            "-DHS_SPU_EXTRA_DIR=" + lifter.extra.replace("\\", "/"),
+            "-DPORT_SPU_INPUTS=" + lifter.elf.replace("\\", "/"),
+            "-DPORT_EXTENSIONS=" + os.path.join(REPO, "port", "cmake", "hs_spu_extra.cmake").replace("\\", "/"),
+            "-DPS3RECOMP_RSX_VULKAN=ON",
+            "-DHS_PPU_MARCH=" + (march or ""), "-DHS_SPU_MARCH=" + (march or ""),
+            "-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=RelWithDebInfo;Release"]
+    for k, v in vd.get("cmake", {}).items():
+        args.append("-D%s=%s" % (k, v))
+    if toolchain == "msvc":
+        args += ["-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl"]
+        vk = os.environ.get("VULKAN_SDK")
+        if vk:
+            args += ["-DCMAKE_PREFIX_PATH=" + vk, "-Dglslang_DIR=" + os.path.join(vk, "Lib", "cmake", "glslang", "glslang")]
+    elif toolchain == "llvm-mingw":
+        args += ["-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang", "-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++"]
+        gl = _tool("glslang-mingw")
+        if gl:
+            args.append("-DPS3RECOMP_GLSLANG_ROOT=" + gl.replace("\\", "/"))
+        vh = _tool("vulkan-headers")
+        vinc = os.path.join(vh, "include") if vh else (os.path.join(os.environ["VULKAN_SDK"], "Include")
+                                                         if os.environ.get("VULKAN_SDK") else None)
+        if vinc:
+            args.append("-DPS3RECOMP_VULKAN_INCLUDE_DIR=" + vinc.replace("\\", "/"))
+    return args
+
+
+def free_memory_gb():
+    """Memory available now, in GB (None if unknown)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                            ("avail", ctypes.c_ulonglong), ("tpage", ctypes.c_ulonglong), ("apage", ctypes.c_ulonglong),
+                            ("tvirt", ctypes.c_ulonglong), ("avirt", ctypes.c_ulonglong), ("ext", ctypes.c_ulonglong)]
+            m = MS(); m.len = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.avail / 2 ** 30
+        with open("/proc/meminfo") as f:
+            for ln in f:
+                if ln.startswith("MemAvailable:"):
+                    return int(ln.split()[1]) / 2 ** 20
+    except Exception:
+        pass
+    return None
+
+
+def default_jobs():
+    """Parallel compiles from free memory, not core count: one of the big translated files can take
+    a few GB, so an 8 GB PC builds slowly instead of running out of memory."""
+    cpus = os.cpu_count() or 2
+    mem = free_memory_gb()
+    if mem is None:
+        return max(1, cpus // 2)
+    return max(1, min(cpus, int(mem // 3)))
+
+
+def build(lifter, vd, build_dir, toolchain="msvc", march="", jobs=None):
+    env = dict(os.environ)
+    if toolchain == "msvc":
+        env = msvc_env()
+    elif toolchain == "llvm-mingw":
+        env = mingw_env()
+    cmake = shutil.which("cmake", path=next(v for k, v in env.items() if k.upper() == "PATH")) or "cmake"
+    os.makedirs(build_dir, exist_ok=True)
+    lifter.run(cmake, *configure_args(lifter, vd, build_dir, toolchain, march), env=env, script=False)
+    b = [cmake, "--build", build_dir, "--", "-j", str(jobs or default_jobs())]
+    lifter.run(*b, env=env, script=False)
+    exe = os.path.join(build_dir, "MyGameRecomp.exe" if os.name == "nt" else "MyGameRecomp")
+    if not os.path.isfile(exe):
+        raise RuntimeError("the build finished without " + exe)
+    return exe

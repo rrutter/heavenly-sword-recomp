@@ -1,0 +1,10 @@
+[submodule "ps3recomp"]
+	path = ps3recomp
+	url = ../ps3recomp.git
+	branch = heavenly-sword
+[submodule "port/native"]
+	path = port/native
+	url = ../hs-native.git
+[submodule "decryption"]
+	path = decryption
+	url = ../hs-decrypt.git

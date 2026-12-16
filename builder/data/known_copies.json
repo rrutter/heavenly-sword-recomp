@@ -1,0 +1,32 @@
+{
+  "_about": "The builder's pre-flight list: hashes and labels of known copies of Heavenly Sword, no game content. Status supported / not_supported_yet.",
+  "title_ids": {
+    "BCUS98132": "US",
+    "BCES00078": "European",
+    "BCJS30016": "Japanese",
+    "BCAS20016": "Asian",
+    "BCKS10010": "Korean"
+  },
+  "copies": [
+    {
+      "id": "BCUS98132-1.00",
+      "label": "Heavenly Sword, US edition, version 1.00",
+      "status": "supported",
+      "title_id": "BCUS98132",
+      "eboot_bin": {"size": 18379720, "sha256": "be2d4a7ea746279d9ed416e8d5d18c1baaaf56dd394886791bcd5a6c14d522ea"},
+      "eboot_elf": {"size": 18377288, "sha256": "bab27cba1cf69afe58fc60577fd47bf38e31027412da897aa2d4b0d8b72c97c0"},
+      "param_sfo": {"CATEGORY": "DG", "VERSION": "01.00"},
+      "files": "files_BCUS98132_1.00.txt",
+      "version_data": "BCUS98132-1.00.json"
+    },
+    {
+      "id": "BCUS98132-1.10",
+      "label": "Heavenly Sword, US update 1.10",
+      "status": "not_supported_yet",
+      "title_id": "BCUS98132",
+      "eboot_bin": {"size": 18584496, "sha256": "86d1f220f36a374a139b70b97d6f2a98e897100b1db4edef86b60c37a136fb33"},
+      "eboot_elf": {"size": 18581752, "sha256": "77f6024f89a7de4ab8e397209309a2f5df575b9b1731dc5f610e5223a3a19f15"},
+      "param_sfo": {"CATEGORY": "GD", "APP_VER": "01.10", "VERSION": "02.00"}
+    }
+  ]
+}

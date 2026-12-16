@@ -1,0 +1,114 @@
+"""Command line of the builder (the window app drives the same functions).
+
+    python -m hsbuild gui                                        the window (a page on 127.0.0.1)
+    python -m hsbuild scan  <disc folder | .iso>                 is this a copy we support?
+    python -m hsbuild verify <disc folder | .iso>                + every file's hash (minutes)
+    python -m hsbuild build <disc folder | .iso> --work DIR --install DIR [--elf EBOOT.elf]
+                     [--toolchain msvc|llvm-mingw|clang] [--march CPU] [--jobs N] [--no-install-files]
+"""
+import argparse, json, os, sys, time
+
+from . import scan as scanmod
+from .decrypt import make_elf, open_encrypted_iso
+from .pipeline import Lifter, version_data
+from .source import open_source
+from .steps import Log, Steps, fingerprint
+
+
+def progress(label):
+    last = [0.0]
+
+    def cb(done, total, path=""):
+        now = time.time()
+        if now - last[0] > 2 or done >= total:
+            last[0] = now
+            print("  %s %5.1f%%  %s" % (label, 100.0 * done / max(total, 1), path[-60:]), flush=True)
+    return cb
+
+
+def cmd_scan(a, verify=False):
+    v = scanmod.scan(a.source)
+    print(v)
+    print(json.dumps(v.as_dict(), indent=1))
+    if verify and v.ok and v.info.get("copy"):
+        src = open_source(a.source)
+        bad, missing = scanmod.verify_files(src, v.info["copy"], progress("checking"))
+        print("files: %d damaged, %d missing" % (len(bad), len(missing)))
+        for p in (bad + missing)[:20]:
+            print("  ", p)
+        return 0 if not bad and not missing else 1
+    return 0 if v.ok else 1
+
+
+def cmd_build(a):
+    work = os.path.abspath(a.work)
+    log = Log(os.path.join(work, "build.log"))
+    steps = Steps(work, log)
+    v = scanmod.scan(a.source)
+    log.info(str(v))
+    if not v.ok:
+        return 1
+    src = open_encrypted_iso(a.source) if v.code == "encrypted" else open_source(a.source)
+    # an encrypted image: the quick scan cannot fingerprint the EBOOT; the decrypt step checks the ELF's hash
+    kc = scanmod.known()
+    copy = next(c for c in kc["copies"] if c["id"] == (v.info.get("copy") or "BCUS98132-1.00"))
+    vd = version_data(copy["version_data"])
+    elf = os.path.join(work, "EBOOT.elf")
+    steps.run("decrypt", fingerprint(copy["id"], a.elf), lambda: make_elf(src, elf, copy["eboot_elf"]["sha256"], a.elf))
+
+    lifter = Lifter(elf, work, log=log)
+    from .pipeline import REPO
+    import subprocess
+    rev = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    srev = subprocess.run(["git", "-C", lifter.sdk, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    steps.run("lift_ppu", fingerprint(vd["ppu"], rev, srev), lambda: lifter.ppu(vd))
+    steps.run("lift_spu", fingerprint(vd["spu"], rev, srev), lambda: lifter.spu(vd))
+
+    from .compile import build
+    bdir = os.path.join(work, "build-" + a.toolchain)
+    result = {}
+    steps.run("compile", fingerprint(vd.get("cmake"), a.toolchain, a.march, rev, srev),
+              lambda: result.update(exe=build(lifter, vd, bdir, a.toolchain, a.march, a.jobs)))
+    exe = result.get("exe") or os.path.join(bdir, "MyGameRecomp.exe" if os.name == "nt" else "MyGameRecomp")
+
+    if a.install:
+        from .install import install_build, install_game_files
+        dest = os.path.abspath(a.install)
+        if not a.no_install_files:
+            files = src.files()
+            steps.run("install_files", fingerprint(copy["id"], dest, len(files)),
+                      lambda: install_game_files(src, files, dest, progress("installing")))
+        target = install_build(exe, elf, dest)
+        log.info("installed: %s" % target)
+    log.info("BUILD-DONE")
+    return 0
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "gui":
+        from .gui import main as gui_main
+        return gui_main(sys.argv[2:])
+    ap = argparse.ArgumentParser(prog="hsbuild")
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("scan", "verify"):
+        p = sp.add_parser(name)
+        p.add_argument("source")
+    p = sp.add_parser("build")
+    p.add_argument("source")
+    p.add_argument("--work", required=True)
+    p.add_argument("--install")
+    p.add_argument("--elf", help="an EBOOT.elf you decrypted yourself (when the decryption module is absent)")
+    p.add_argument("--toolchain", default="msvc", choices=["msvc", "llvm-mingw", "clang"])
+    p.add_argument("--march", default="")
+    p.add_argument("--jobs", type=int)
+    p.add_argument("--no-install-files", action="store_true")
+    a = ap.parse_args()
+    if a.cmd == "scan":
+        return cmd_scan(a)
+    if a.cmd == "verify":
+        return cmd_scan(a, verify=True)
+    return cmd_build(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

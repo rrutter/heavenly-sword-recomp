@@ -1,0 +1,6 @@
+# leakscan.py reviewed exceptions: <glob> <check|*>  # reason
+scripts/spu_straightline_c.py   lifted  # the generator itself: its output template carries the banner
+scripts/spu_straightline2_c.py  lifted  # same
+scripts/replay_points.py        lifted  # our tool: regexes that find lifted call shapes, no lifted code inside
+port/ext/hs_bs_kernel.c         lifted  # hand-written kernel (hs-native pack): uses the SPU helper calls by design
+port/ext/hs_fmod_native_mixloops.c lifted  # hand-written kernel (hs-native pack): same

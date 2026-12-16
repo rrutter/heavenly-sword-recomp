@@ -1,0 +1,14 @@
+# Game data and anything made from it: never committed.
+game/
+port/recompiled/
+port/analysis/
+port/spu_extra/
+port/build*/
+run/
+logs/
+play/
+ps5dist/
+.venv/
+*.png
+disc-path.txt
+__pycache__/

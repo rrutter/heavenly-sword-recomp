@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heavenly Sword Builder</title>
+<style>
+  :root { --bg:#15110f; --panel:#201a17; --line:#3a2f29; --text:#f2e9e1; --dim:#b3a69b;
+          --accent:#c2412d; --accent2:#e0a43a; --ok:#6fbf73; --bad:#e2675a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 "Segoe UI", system-ui, sans-serif;
+         display:flex; min-height:100vh; align-items:center; justify-content:center; }
+  main { width:min(640px, 92vw); background:var(--panel); border:1px solid var(--line); border-radius:14px;
+         padding:36px 40px 32px; box-shadow:0 20px 60px #0008; }
+  h1 { font-size:26px; margin:0 0 6px; letter-spacing:.3px; }
+  h1 small { display:block; font-size:13px; color:var(--dim); font-weight:400; margin-top:4px; }
+  p { color:var(--dim); margin:10px 0 18px; }
+  .screen { display:none; } .screen.on { display:block; }
+  button { font:inherit; cursor:pointer; border-radius:10px; border:1px solid var(--line); background:#2a221e;
+           color:var(--text); padding:10px 18px; }
+  button:hover { border-color:var(--accent2); }
+  button.big { background:var(--accent); border-color:var(--accent); font-size:18px; font-weight:600;
+               padding:14px 34px; }
+  button.big:hover { filter:brightness(1.1); }
+  button:disabled { opacity:.45; cursor:default; filter:none; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:22px; }
+  .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:18px 0 8px; }
+  .tile { padding:18px 12px; text-align:center; border-radius:12px; }
+  .tile b { display:block; font-size:16px; } .tile span { font-size:13px; color:var(--dim); }
+  input[type=text] { width:100%; font:inherit; color:var(--text); background:#120e0c; border:1px solid var(--line);
+                     border-radius:10px; padding:10px 12px; }
+  ul.checks { list-style:none; padding:0; margin:14px 0; }
+  ul.checks li { padding:6px 0; display:flex; gap:10px; }
+  .mark { width:22px; flex:none; font-weight:700; } .good { color:var(--ok); } .badc { color:var(--bad); }
+  .fix { color:var(--dim); font-size:14px; }
+  .bar { height:14px; background:#120e0c; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin:18px 0 8px; }
+  .bar div { height:100%; width:0; background:linear-gradient(90deg,var(--accent),var(--accent2)); transition:width .6s; }
+  .meta { display:flex; justify-content:space-between; color:var(--dim); font-size:14px; }
+  pre { background:#0f0c0a; border:1px solid var(--line); border-radius:8px; padding:10px; font-size:12px;
+        color:#9c8f84; max-height:160px; overflow:auto; white-space:pre-wrap; }
+  details summary { cursor:pointer; color:var(--dim); font-size:14px; margin-top:14px; }
+  .msg { padding:12px 14px; border-radius:10px; background:#2b1d1a; border:1px solid #5a2c25; margin:14px 0; }
+  .msg.okm { background:#1c261c; border-color:#2f4f31; }
+  label.tick { display:flex; gap:10px; align-items:center; padding:6px 0; }
+  label.tick.off { color:var(--dim); }
+  .foot { margin-top:26px; font-size:12px; color:#7d7068; }
+</style>
+</head>
+<body>
+<main>
+  <!-- 1. Welcome -->
+  <section class="screen on" id="s-welcome">
+    <h1>Heavenly Sword Builder<small id="ver"></small></h1>
+    <p>You'll need your Heavenly Sword disc (or a copy of it), about 30 GB of free space, and up to an hour.
+       The builder turns your own copy into a version that runs on this PC. Nothing from the game is downloaded.</p>
+    <ul class="checks" id="syschecks"></ul>
+    <div class="row"><button class="big" onclick="show('source')">Start</button></div>
+    <div class="foot">A fan project, not affiliated with Sony Interactive Entertainment or Ninja Theory.</div>
+  </section>
+
+  <!-- 2. Where is your game -->
+  <section class="screen" id="s-source">
+    <h1>Where is your game?</h1>
+    <p id="drivefound" style="display:none"></p>
+    <div class="tiles">
+      <button class="tile" onclick="pickDisc()"><b>My disc</b><span>in this PC's drive</span></button>
+      <button class="tile" onclick="pick('file')"><b>A disc image</b><span>an .iso file</span></button>
+      <button class="tile" onclick="pick('folder')"><b>A game folder</b><span>with PS3_GAME inside</span></button>
+    </div>
+    <p style="margin-bottom:6px">Or paste where it is:</p>
+    <input type="text" id="path" placeholder="for example D:\Games\Heavenly Sword" onkeydown="if(event.key=='Enter')check()">
+    <div class="row"><button class="big" onclick="check()">Next</button><button onclick="show('welcome')">Back</button></div>
+  </section>
+
+  <!-- 3. Checking your copy -->
+  <section class="screen" id="s-check">
+    <h1>Checking your copy</h1>
+    <ul class="checks" id="copychecks"></ul>
+    <div id="checkmsg"></div>
+    <div class="row"><button class="big" id="checknext" onclick="show('target')" disabled>Next</button>
+      <button onclick="show('source')">Pick another</button></div>
+  </section>
+
+  <!-- 4. Where do you want to play -->
+  <section class="screen" id="s-target">
+    <h1>Where do you want to play?</h1>
+    <label class="tick"><input type="checkbox" checked disabled> <span id="thispc">This PC</span></label>
+    <label class="tick off"><input type="checkbox" disabled> Linux or Steam Deck <span class="fix">(coming later)</span></label>
+    <label class="tick off"><input type="checkbox" disabled> PS5 <span class="fix">(coming later)</span></label>
+    <p style="margin:18px 0 6px">The game goes here:</p>
+    <input type="text" id="install">
+    <div class="row"><button class="big" onclick="build()">Build</button><button onclick="show('check')">Back</button></div>
+  </section>
+
+  <!-- 5. Building -->
+  <section class="screen" id="s-build">
+    <h1>Building</h1>
+    <p id="steplabel">Starting</p>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="meta"><span id="pct">0%</span><span id="eta"></span></div>
+    <p style="font-size:14px">You can use the PC meanwhile; it will just be slower. Closing this keeps the finished steps.</p>
+    <div id="builderr"></div>
+    <div class="row"><button id="cancel" onclick="cancelBuild()">Stop</button>
+      <button id="retry" style="display:none" class="big" onclick="build()">Build again</button></div>
+    <details><summary>Details</summary><pre id="tail"></pre>
+      <button onclick="copyDetails()" style="margin-top:8px">Copy details</button></details>
+  </section>
+
+  <!-- 6. Ready -->
+  <section class="screen" id="s-ready">
+    <h1>Ready</h1>
+    <p>Heavenly Sword is built. Have fun.</p>
+    <div class="row"><button class="big" onclick="post('/api/play')">Play</button>
+      <button onclick="post('/api/open')">Open the game folder</button></div>
+    <div class="foot">Next time, start it with "Play Heavenly Sword" in the game folder.</div>
+  </section>
+</main>
+<script>
+let hello = null, verdict = null, polling = null;
+function $(id) { return document.getElementById(id); }
+function show(name) { document.querySelectorAll('.screen').forEach(s => s.classList.remove('on')); $('s-' + name).classList.add('on'); }
+async function post(url, body) {
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body || {})});
+  return r.json();
+}
+function li(ok, what, fix) {
+  return `<li><span class="mark ${ok ? 'good' : 'badc'}">${ok ? '✓' : '✗'}</span><span>${esc(what)}${fix ? `<div class="fix">${esc(fix)}</div>` : ''}</span></li>`;
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function init() {
+  hello = await (await fetch('/api/hello')).json();
+  $('ver').textContent = 'version ' + hello.version;
+  $('syschecks').innerHTML = hello.checks.map(c => li(c.ok, c.what, c.fix)).join('');
+  $('install').value = hello.install;
+  $('thispc').textContent = hello.windows ? 'This PC (Windows)' : 'This PC (Linux)';
+  if (hello.drives.length) {
+    $('drivefound').style.display = '';
+    $('drivefound').textContent = 'Found a PS3 disc in drive ' + hello.drives[0] + '.';
+  }
+  const st = await (await fetch('/api/status')).json();
+  if (st.running) { show('build'); startPolling(); }
+}
+async function pick(kind) {
+  const r = await post('/api/browse', {kind});
+  if (r.path) { $('path').value = r.path; check(); }
+}
+function pickDisc() {
+  if (hello.drives.length) { $('path').value = hello.drives[0]; check(); }
+  else alert('No PS3 disc was found in a drive. Put the disc in, or pick a disc image or folder.');
+}
+async function check() {
+  const path = $('path').value.trim();
+  if (!path) return;
+  show('check');
+  $('copychecks').innerHTML = li(true, 'Looking at your copy…');
+  $('checkmsg').innerHTML = ''; $('checknext').disabled = true;
+  verdict = await post('/api/check', {path});
+  const rightGame = !['not_hs', 'error', 'missing', 'damaged'].includes(verdict.code);
+  const rows = [li(rightGame, rightGame ? 'Heavenly Sword' : 'Not Heavenly Sword, or not readable')];
+  if (rightGame) {
+    rows.push(li(verdict.code !== 'region', (verdict.region || 'US') + ' edition'));
+    if (verdict.code !== 'region')
+      rows.push(li(verdict.ok, verdict.ok ? 'Version 1.00' + (verdict.code === 'encrypted' ? ' (encrypted image)' : '')
+                                         : 'Not version 1.00 of the disc'));
+  }
+  $('copychecks').innerHTML = rows.join('');
+  $('checkmsg').innerHTML = `<div class="msg ${verdict.ok ? 'okm' : ''}">${esc(verdict.message)}` +
+    (verdict.fix ? `<div class="fix" style="margin-top:6px">${esc(verdict.fix)}</div>` : '') + '</div>';
+  $('checknext').disabled = !verdict.ok;
+}
+async function build() {
+  await post('/api/build', {path: $('path').value.trim(), install: $('install').value.trim(), toolchain: hello.toolchain});
+  show('build'); $('builderr').innerHTML = ''; $('retry').style.display = 'none'; $('cancel').style.display = '';
+  startPolling();
+}
+function startPolling() { if (!polling) polling = setInterval(poll, 1000); poll(); }
+function fmt(s) { if (s == null) return ''; const m = Math.round(s / 60); return m < 1 ? 'less than a minute left' : `about ${m} min left`; }
+async function poll() {
+  const st = await (await fetch('/api/status')).json();
+  $('steplabel').textContent = st.label || 'Starting';
+  $('bar').style.width = st.percent.toFixed(1) + '%';
+  $('pct').textContent = Math.floor(st.percent) + '%';
+  $('eta').textContent = fmt(st.eta);
+  $('tail').textContent = st.tail.join('\n');
+  if (st.done) { clearInterval(polling); polling = null; show('ready'); }
+  else if (!st.running && st.error) {
+    clearInterval(polling); polling = null;
+    $('builderr').innerHTML = `<div class="msg">${esc(st.error)}</div>`;
+    $('retry').style.display = ''; $('cancel').style.display = 'none';
+  }
+}
+async function cancelBuild() { await post('/api/cancel'); }
+async function copyDetails() {
+  const r = await (await fetch('/api/details')).json();
+  try { await navigator.clipboard.writeText(r.text); } catch (e) { $('tail').textContent = r.text; }
+}
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+{
+  "_about": "Facts about one game version (US disc 1.00): where our hooks attach, which SPU job modules get which treatment. Addresses and labels only, never the game's bytes. The builder picks this file by the decrypted EBOOT's hash.",
+  "eboot_elf_sha256": "bab27cba1cf69afe58fc60577fd47bf38e31027412da897aa2d4b0d8b72c97c0",
+  "ppu": {
+    "hook_groups": [
+      {"why": "Lua error recovery (setjmp/longjmp) -- port/ext/hs_lua_longjmp.cpp", "override": ["0x003700E4", "0x00E54650", "0x00E54774"]},
+      {"why": "the game's vector memcpy, native when HS_VCOPY=1 -- port/ext/hs_vcopy.cpp", "override": ["0x00B37824"]},
+      {"why": "the transform hierarchy walk and its flag getter, prefetched when HS_HIER_PF=D -- port/ext/hs_hier.cpp", "override": ["0x006CEFAC", "0x006D1508"]},
+      {"why": "Havok's own worker-thread entry, the helper's entry when HS_HK_HELPERS=1 -- port/ext/hs_hkhelp.cpp", "override": ["0x009B603C"]},
+      {"why": "the game's collision filter (pair test), one PPU thread at a time while the helper is in a step -- hs_hooks.cpp hs_hk_filter", "override": ["0x009AFCCC"]},
+      {"why": "the animation lists: job submit, wait and unlink, cut into more jobs when HS_ANIM_SPLIT=N -- port/ext/hs_animsplit.cpp", "override": ["0x00B45E04", "0x00B47550", "0x00B47614"]},
+      {"why": "Havok's contact callback fires, skipped inside the agent sector job's PPU handler when HS_HK_QUIET=1 -- hs_hooks.cpp hs_hk_fire", "override": ["0x00BF6ED4", "0x00BF7070", "0x00BF720C", "0x00BF73A8", "0x00BCDCC0", "0x00BCDE64", "0x00BCE008", "0x00BCD63C"]},
+      {"why": "the agent sector job's PPU handler (HS_HK_QUIET)", "hook": ["0x00BEFA84"]},
+      {"why": "diagnostics of HS_HK_QUIET_LOG: TOI events added / handled, the game's four contact listeners", "hook": ["0x00C4D504", "0x00C4BE74", "0x009B48E4", "0x009B4844", "0x009B3DF0", "0x009B492C"]},
+      {"why": "port hooks (hs_hooks.cpp): tutorial log, vblank count, job-list waits/publishes, Havok step spans", "hook": ["0x0056214C", "0x005621D0", "0x00562328", "0x005623D8", "0x00779C04", "0x00BD5C88", "0x00BEDA94", "0x00CAE0E8", "0x00CAE13C", "0x00CAE364", "0x00CAE3EC", "0x00E24108"]},
+      {"why": "HS_CLIP_SPIN: the culling poll asked in a spin by the render preparation (hs_hooks.cpp clip_spin_after)", "hook": ["0x00CADCC8"]}
+    ],
+    "defines_on": ["PPU_CR_LOCAL"]
+  },
+  "spu": {
+    "policy_module": {"ea": "0x1009A900", "size": 11136},
+    "jobmod_extra_funcs": {
+      "b2bca4270516": "0x13C00,0x13C1C,0x13C7C",
+      "7e05bf1b10ed": "0x12BB8"
+    },
+    "trees": [
+      {"name": "bs", "module": "jobmod_925bbb868be3_e25B0", "roots": ["5530", "4D50"], "patches": ["bs_k5530", "bs_k4d50"]},
+      {"name": "anim", "module": "jobmod_b2bca4270516_e0040", "roots": ["D7E0", "10EE8", "6940", "52C0"], "kernel_gen": "anim", "patches": ["anim_k10ee8", "anim_k6940", "anim_k52c0"]}
+    ]
+  },
+  "cmake": {
+    "HS_ANIM_NATIVE_TREES": "ON",
+    "HS_ANIM_ROOTS": "D7E0 10EE8",
+    "HS_BS_NATIVE_TREES": "ON"
+  }
+}
