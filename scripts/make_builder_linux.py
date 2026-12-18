@@ -43,7 +43,7 @@ if [ ! -x "$HERE/.venv/bin/python" ]; then
 fi
 export HSBUILD_TOOLS="$HERE/tools"
 command -v clang >/dev/null 2>&1 || export HSBUILD_CC="$(command -v clang-20)"
-exec "$HERE/.venv/bin/python" -I -B "$HERE/src/builder/hsbuild_cli.py" gui
+exec "$HERE/.venv/bin/python" -I -B "$HERE/src/builder/hsbuild_cli.py" gui "$@"
 '''
 
 LICENSES = """Heavenly Sword Builder (Linux): what is inside and under which licence
@@ -82,7 +82,7 @@ def main():
         if not os.path.isdir(src):
             sys.exit("missing " + src)
         shutil.copytree(src, os.path.join(root, "tools", t), symlinks=False,
-                        ignore=shutil.ignore_patterns("__pycache__", "win"))
+                        ignore=shutil.ignore_patterns("__pycache__", "win", "configure.log"))
     shutil.rmtree(os.path.join(root, "tools", "ps5-kit", "title", "hs"), ignore_errors=True)
     os.makedirs(os.path.join(root, "wheels"))
     for w in glob.glob(os.path.join(a.wheels, "*.whl")):

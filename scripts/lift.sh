@@ -1,7 +1,7 @@
 #!/bin/sh
 # Clean-slate lift: pristine EBOOT.elf -> upstream tools, no patches.
 set -e
-cd /c/Users/Russ/HS-clean
+cd "$(dirname "$0")/.."
 PY=.venv/Scripts/python
 T=ps3recomp/tools
 date

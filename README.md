@@ -83,7 +83,7 @@ has tried it yet.
 
 The builder can make the PS5 version instead: choose **A jailbroken PS5** on its first page. It
 makes a homebrew title folder, `PPSA99202`, with the game inside; copy it to an exFAT USB drive
-as `homebrew/PPSA99202` and start it from the PS5's home screen. The parts for it come with the
+as `homebrew/PPSA99202` and start it from your homebrew launcher. The parts for it come with the
 builder (`tools/ps5-kit`: the PS5 payload SDK, PS5 Vulkan/RADV and the title template, each with
 its source and licence in `SOURCES.txt`). On Windows the PS5 compiler (LLVM 20) comes with it
 too; on Linux install LLVM 20 (`sudo apt install clang-20 lld-20 llvm-20` on Debian and Ubuntu).

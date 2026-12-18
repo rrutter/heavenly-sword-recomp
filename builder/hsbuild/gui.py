@@ -288,8 +288,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     url = "http://127.0.0.1:%d/" % srv.server_address[1]
-    print("Heavenly Sword Builder is open in your browser: %s" % url)
-    print("Leave this window open while it builds. Close it when you're done.")
+    print("Heavenly Sword Builder is open in your browser: %s" % url, flush=True)
+    print("Leave this window open while it builds. Close it when you're done.", flush=True)
     if not a.no_browser:
         webbrowser.open(url)
     try:
