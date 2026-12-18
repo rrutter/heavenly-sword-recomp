@@ -14,12 +14,20 @@ target_compile_definitions(samples PRIVATE PS5_TITLE_MAIN)
 target_compile_definitions(samples PRIVATE PS5_STB_IMAGE_ELSEWHERE)
 target_include_directories(samples PRIVATE ${HS_REPO}/ps3recomp/include)
 
-set(hs_build ${HS_PS5_BUILD}/build)
+# hs_paths.cmake may name the port build, glslang and the link order itself (the player builder);
+# otherwise they sit where the WSL scripts put them
+if(NOT DEFINED HS_PORT_BUILD)
+	set(HS_PORT_BUILD ${HS_PS5_BUILD}/build)
+endif()
+if(NOT DEFINED HS_GLSLANG_DIR)
+	set(HS_GLSLANG_DIR ${HS_PS5_BUILD}/glslang-install)
+endif()
+set(hs_build ${HS_PORT_BUILD})
 # glslang with the HLSL front end (scripts/ps5/build_glslang.sh ps5): the
 # runtime translates the game's shaders with it; an archive carries no link deps
 set(hs_glslang_libs)
 foreach(l glslang SPIRV glslang-default-resource-limits MachineIndependent OSDependent GenericCodeGen)
-	list(APPEND hs_glslang_libs ${HS_PS5_BUILD}/glslang-install/lib/lib${l}.a)
+	list(APPEND hs_glslang_libs ${HS_GLSLANG_DIR}/lib/lib${l}.a)
 endforeach()
 set(hs_archives ${hs_build}/libMyGameRecomp.a ${hs_build}/ps3recomp_sdk/libps3recomp_runtime.a)
 foreach(a ${hs_archives})
@@ -96,7 +104,10 @@ set(PS5_TITLE_LINK_INPUTS --start-group --whole-archive ${hs_build}/libMyGameRec
 # PS5 sampling profiles (scripts/ps5/hot_order.py; the objects are built with
 # -ffunction-sections). The list names lifted functions, so it lives in the
 # git-ignored run/ folder; without it the link order is the default one.
-set(hs_hot_order ${HS_REPO}/run/ps5-flights/hot-order.txt)
+if(NOT DEFINED HS_HOT_ORDER)
+	set(HS_HOT_ORDER ${HS_REPO}/run/ps5-flights/hot-order.txt)
+endif()
+set(hs_hot_order ${HS_HOT_ORDER})
 if(EXISTS ${hs_hot_order})
 	list(APPEND PS5_TITLE_LINK_INPUTS --symbol-ordering-file=${hs_hot_order} --no-warn-symbol-ordering)
 	message(STATUS "Heavenly Sword: link order ${hs_hot_order}")

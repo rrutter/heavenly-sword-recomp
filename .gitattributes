@@ -1,0 +1,2 @@
+# shell scripts run on Linux too: keep LF whatever the checkout
+*.sh text eol=lf

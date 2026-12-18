@@ -22,7 +22,7 @@ EXTRA = ['builder/', 'decryption/', 'scripts/jm_tree_patch.py', 'scripts/public_
          'scripts/sdk_public_squash.sh', 'scripts/leakscan_allow_sdk.txt']
 
 # never out (private notes, history, measurements, generated game code)
-PRIVATE = ['CLAUDE.md', 'FIXES.md', 'diary.md', 'README.md', 'kimik3*', 'docs/*', 'run/*', 'swarm/*',
+PRIVATE = ['.gitignore', 'CLAUDE.md', 'FIXES.md', 'diary.md', 'README.md', 'kimik3*', 'docs/*', 'run/*', 'swarm/*',
            'wt-*', 'port/ext/*.inc', '*/__pycache__/*', '*.pyc', 'disc-path.txt', 'game/*', 'play/*']
 PRIVATE_OK = ['port/ext/hs_army2_skip_call.inc']   # a hand-written call line, no game code
 

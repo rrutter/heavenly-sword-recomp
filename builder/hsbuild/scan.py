@@ -85,7 +85,7 @@ def scan(path, hash_eboot=True):
         return Verdict("region", False, "This is the %s edition. Only the US edition works for now." % region,
                        "Look for BCUS-98132 on the spine of the case.", **info)
     if params.get("CATEGORY") == "GD" or params.get("APP_VER"):
-        return Verdict("update", False, "These files are the 1.10 update, not the disc. We need the original disc version.",
+        return Verdict("update", False, "These files are the 1.10 update, not the disc. Only the disc's own version 1.00 works.",
                        "Use your disc, or a copy made from the disc rather than from the PS3's hard drive.", **info)
     if enc == "encrypted":
         return Verdict("encrypted", True, "This is an encrypted disc image. It will be unlocked with your disc's key first.",
@@ -110,7 +110,7 @@ def scan(path, hash_eboot=True):
             if c["status"] == "supported":
                 return Verdict("supported", True, "%s. Ready to build." % c["label"], **info)
             if c["id"].endswith("1.10"):
-                return Verdict("update_eboot", False, "The EBOOT in this folder is from the 1.10 update.",
+                return Verdict("update_eboot", False, "The EBOOT in this folder is from the 1.10 update. Only the disc's own version 1.00 works.",
                                "Copy EBOOT.BIN from the disc again.", **info)
             return Verdict("unsupported", False, "%s is not supported yet." % c["label"], "", **info)
     return Verdict("modified", False, "Your copy is modified or damaged, so it can't be used.",

@@ -1,5 +1,5 @@
 {
-  "_about": "The builder's pre-flight list: hashes and labels of known copies of Heavenly Sword, no game content. Status supported / not_supported_yet.",
+  "_about": "The builder's pre-flight list: hashes and labels of known copies of Heavenly Sword, no game content. Status supported / never_supported.",
   "title_ids": {
     "BCUS98132": "US",
     "BCES00078": "European",
@@ -22,7 +22,7 @@
     {
       "id": "BCUS98132-1.10",
       "label": "Heavenly Sword, US update 1.10",
-      "status": "not_supported_yet",
+      "status": "never_supported",
       "title_id": "BCUS98132",
       "eboot_bin": {"size": 18584496, "sha256": "86d1f220f36a374a139b70b97d6f2a98e897100b1db4edef86b60c37a136fb33"},
       "eboot_elf": {"size": 18581752, "sha256": "77f6024f89a7de4ab8e397209309a2f5df575b9b1731dc5f610e5223a3a19f15"},

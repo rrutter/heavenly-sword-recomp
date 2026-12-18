@@ -1205,7 +1205,7 @@ static inline bool hkb_ok(uint32_t p) { return p >= 0x10000u && p < 0x40000000u 
  * committed piece by piece, so a stray value must not be followed. Windows asks the system. Elsewhere only the
  * always-committed first 256 MB (the program's own data) and the 64 KB blocks listed in <known> (blocks this
  * pass has already read bodies from) count. */
-#ifndef _WIN32
+#if defined(__PROSPERO__)
 extern "C" uint32_t g_vm_premap_end;   /* runtime/memory/vm.h: where the PS5 title's up-front mapping of guest memory ends, 0 = none */
 #endif
 static bool hkb_readable(uint32_t addr, uint32_t len, const uint32_t* known, unsigned nknown)
@@ -1220,7 +1220,9 @@ static bool hkb_readable(uint32_t addr, uint32_t len, const uint32_t* known, uns
 #else
     /* the PS5 title maps the first HS_PS5_PREMAP_MB of guest main memory up front (256 by default, 512 in the proven
      * settings): g_vm_premap_end is where that mapping ends, 0 if there is none */
+#if defined(__PROSPERO__)
     if (g_vm_premap_end && addr + len <= g_vm_premap_end) return true;
+#endif
     if (addr + len <= 0x10010000u) return true;
     const uint32_t b0 = addr >> 16, b1 = (addr + len - 1u) >> 16;
     bool ok0 = false, ok1 = false;

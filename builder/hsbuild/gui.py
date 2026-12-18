@@ -22,12 +22,28 @@ STEPS = [("decrypt", "Reading the game", 2), ("lift_ppu", "Translating the game 
          ("install_files", "Copying the game's files", 6)]
 if os.name != "nt":
     STEPS[3] = ("compile", "Building for Linux", 58)
+STEPS_PS5 = [("decrypt", "Reading the game", 2), ("lift_ppu", "Translating the game for the PS5", 26),
+             ("lift_spu", "Translating the game's helper programs", 4), ("ps5_port", "Building for the PS5", 52),
+             ("ps5_title", "Building the PS5 title", 4), ("ps5_link", "Making the PS5 program", 2),
+             ("ps5_install", "Copying the game's files", 10)]
 
 
 def default_install():
     if os.name == "nt":
         return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Heavenly Sword")
     return os.path.join(os.path.expanduser("~"), "Games", "Heavenly Sword")
+
+
+def default_install_ps5():
+    return default_install() + " (PS5)"
+
+
+def ps5_missing():
+    from .ps5 import available
+    try:
+        return available()
+    except Exception as e:
+        return str(e)
 
 
 def default_toolchain():
@@ -113,14 +129,14 @@ class Builder:
                       "started": 0.0, "lines": []}
         self.args = None
 
-    def start(self, source, install, toolchain):
+    def start(self, source, install, toolchain, target="pc"):
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 return
             work = os.path.join(install, "work")
             cmd = [sys.executable, "-I", CLI, "build", source, "--work", work, "--install", install,
-                   "--toolchain", toolchain]
-            self.args = {"source": source, "install": install, "toolchain": toolchain}
+                   "--toolchain", toolchain, "--target", target]
+            self.args = {"source": source, "install": install, "toolchain": toolchain, "target": target}
             self.state.update(running=True, done=False, error="", percent=0.0, step="", label="Starting",
                               started=time.time(), lines=[])
             flags = 0x08000000 if os.name == "nt" else 0           # CREATE_NO_WINDOW
@@ -129,9 +145,10 @@ class Builder:
             threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
-        base = {s[0]: sum(x[2] for x in STEPS[:i]) for i, s in enumerate(STEPS)}
-        share = {s[0]: s[2] for s in STEPS}
-        total = sum(s[2] for s in STEPS)
+        steps = STEPS_PS5 if (self.args or {}).get("target") == "ps5" else STEPS
+        base = {s[0]: sum(x[2] for x in steps[:i]) for i, s in enumerate(steps)}
+        share = {s[0]: s[2] for s in steps}
+        total = sum(s[2] for s in steps)
         cur = None
         for raw in self.proc.stdout:
             ln = raw.decode("utf-8", "replace").rstrip()
@@ -142,7 +159,7 @@ class Builder:
                 cur = m.group(1)
                 frac = 0.0 if m.group(2) == "start" else 1.0
                 st["step"] = cur
-                st["label"] = next(s[1] for s in STEPS if s[0] == cur)
+                st["label"] = next(s[1] for s in steps if s[0] == cur)
                 st["percent"] = 100.0 * (base[cur] + share[cur] * frac) / total
             m = re.match(r"^\s+(compiling|installing)\s+([\d.]+)%", ln)
             if m and cur in share:
@@ -210,7 +227,8 @@ class Handler(BaseHTTPRequestHandler):
             install = default_install()
             return self._send(200, {"version": __version__, "install": install, "checks": system_checks(install),
                                     "drives": optical_drives(), "toolchain": default_toolchain(),
-                                    "windows": os.name == "nt"})
+                                    "windows": os.name == "nt", "ps5_missing": ps5_missing(),
+                                    "install_ps5": default_install_ps5()})
         if self.path == "/api/status":
             st = dict(BUILDER.state)
             el = time.time() - st["started"] if st["started"] else 0
@@ -238,7 +256,9 @@ class Handler(BaseHTTPRequestHandler):
                 d = {"ok": False, "code": "error", "message": "That couldn't be read.", "fix": str(e)}
             return self._send(200, d)
         if self.path == "/api/build":
-            BUILDER.start(b["path"], b.get("install") or default_install(), b.get("toolchain") or default_toolchain())
+            target = "ps5" if b.get("target") == "ps5" else "pc"
+            install = b.get("install") or (default_install_ps5() if target == "ps5" else default_install())
+            BUILDER.start(b["path"], install, b.get("toolchain") or default_toolchain(), target)
             return self._send(200, {"ok": True})
         if self.path == "/api/cancel":
             BUILDER.cancel()

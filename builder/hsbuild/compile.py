@@ -83,6 +83,46 @@ def mingw_env():
     return env
 
 
+_SDL_DIRS = ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/lib/x86_64-linux-gnu", "/usr/local/lib"]
+
+
+def find_sdl2_runtime():
+    """The system's SDL2 library (every desktop Linux and SteamOS has one); the build links against it."""
+    for d in _SDL_DIRS:
+        for n in ("libSDL2-2.0.so.0", "libSDL2.so"):
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                return p
+    try:
+        out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True).stdout
+        for ln in out.splitlines():
+            if "libSDL2-2.0.so.0" in ln and "=>" in ln:
+                return ln.split("=>")[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def sdl2_config(build_dir):
+    """A small SDL2Config.cmake: the bundled SDL2 headers (tools/sdl2-headers) or the system's, and the system's
+    SDL2 library -- so no SDL2 development package is needed. Returns the folder for SDL2_DIR."""
+    inc = None                     # the folder holding SDL2/SDL.h (the sources say <SDL2/SDL.h>)
+    t = _tool("sdl2-headers")
+    if t and os.path.isfile(os.path.join(t, "include", "SDL2", "SDL.h")):
+        inc = os.path.join(t, "include")
+    elif os.path.isfile("/usr/include/SDL2/SDL.h"):
+        inc = "/usr/include"
+    lib = find_sdl2_runtime()
+    if not inc or not lib:
+        raise RuntimeError("SDL2 was not found (headers: %s, library: %s). Install your system's SDL2 "
+                           "(it comes with Steam), e.g. apt install libsdl2-2.0-0" % (inc, lib))
+    d = os.path.join(build_dir, "sdl2-cfg")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "SDL2Config.cmake"), "w", newline="\n") as f:
+        f.write('set(SDL2_FOUND TRUE)\nset(SDL2_INCLUDE_DIRS "%s;%s/SDL2")\nset(SDL2_LIBRARIES "%s")\n' % (inc, inc, lib))
+    return d
+
+
 def configure_args(lifter, vd, build_dir, toolchain, march, jobs=None):
     args = ["-S", os.path.join(REPO, "port"), "-B", build_dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
             "-DPS3RECOMP_DIR=" + lifter.sdk.replace("\\", "/"),
@@ -110,6 +150,22 @@ def configure_args(lifter, vd, build_dir, toolchain, march, jobs=None):
                                                          if os.environ.get("VULKAN_SDK") else None)
         if vinc:
             args.append("-DPS3RECOMP_VULKAN_INCLUDE_DIR=" + vinc.replace("\\", "/"))
+    elif toolchain == "clang":
+        cc = os.environ.get("HSBUILD_CC")
+        llvm = _tool("llvm-*-linux")
+        if not cc and llvm:
+            cc = os.path.join(llvm, "bin", "clang")
+        cc = cc or shutil.which("clang") or "clang"
+        head, base = os.path.split(cc)
+        cxx = os.path.join(head, base.replace("clang", "clang++", 1))      # clang -> clang++, clang-20 -> clang++-20
+        args += ["-DCMAKE_C_COMPILER=" + cc, "-DCMAKE_CXX_COMPILER=" + cxx,
+                 "-DSDL2_DIR=" + sdl2_config(build_dir)]
+        gl = _tool("glslang-linux")
+        if gl:
+            args.append("-DPS3RECOMP_GLSLANG_ROOT=" + gl)
+        vh = _tool("vulkan-headers")
+        if vh:
+            args.append("-DPS3RECOMP_VULKAN_INCLUDE_DIR=" + os.path.join(vh, "include"))
     return args
 
 
@@ -145,12 +201,26 @@ def default_jobs():
     return max(1, min(cpus, int(mem // 3)))
 
 
+def linux_env():
+    """PATH with the bundled CMake and Ninja first (tools folder), then the system's."""
+    env = dict(os.environ)
+    extra = []
+    for name, sub in (("cmake-*", "bin"), ("ninja*", "")):
+        d = _tool(name)
+        if d:
+            extra.append(os.path.join(d, sub) if sub else d)
+    env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
+    return env
+
+
 def build(lifter, vd, build_dir, toolchain="msvc", march="", jobs=None):
     env = dict(os.environ)
     if toolchain == "msvc":
         env = msvc_env()
     elif toolchain == "llvm-mingw":
         env = mingw_env()
+    elif toolchain == "clang":
+        env = linux_env()
     cmake = shutil.which("cmake", path=next(v for k, v in env.items() if k.upper() == "PATH")) or "cmake"
     os.makedirs(build_dir, exist_ok=True)
     lifter.run(cmake, *configure_args(lifter, vd, build_dir, toolchain, march), env=env, script=False)

@@ -4,7 +4,8 @@
     python -m hsbuild scan  <disc folder | .iso>                 is this a copy we support?
     python -m hsbuild verify <disc folder | .iso>                + every file's hash (minutes)
     python -m hsbuild build <disc folder | .iso> --work DIR --install DIR [--elf EBOOT.elf]
-                     [--toolchain msvc|llvm-mingw|clang] [--march CPU] [--jobs N] [--no-install-files]
+                     [--target pc|ps5] [--toolchain msvc|llvm-mingw|clang] [--march CPU] [--jobs N]
+                     [--no-install-files]
 """
 import argparse, json, os, sys, time
 
@@ -75,6 +76,9 @@ def cmd_build(a):
     steps.run("lift_ppu", fingerprint(vd["ppu"], rev, srev), lambda: lifter.ppu(vd))
     steps.run("lift_spu", fingerprint(vd["spu"], rev, srev), lambda: lifter.spu(vd))
 
+    if a.target == "ps5":
+        return build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev)
+
     from .compile import build
     bdir = os.path.join(work, "build-" + a.toolchain)
     result = {}
@@ -95,6 +99,33 @@ def cmd_build(a):
     return 0
 
 
+def build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev):
+    from . import ps5
+    missing = ps5.available()
+    if missing:
+        log.info("PS5: " + missing)
+        return 1
+    ps5dir = os.path.join(work, "ps5")
+    kit = ps5.kit_dir()
+    kfp = [os.path.getsize(os.path.join(kit, f)) for f in ("radv/lib/libvulkan_radeon.ps5.a", "glslang/lib/libglslang.a",
+                                                          "bin/ps5-native-tool" + ps5.EXE)]
+    port_fp = fingerprint(vd["ps5"], rev, srev, kfp, ps5.PLATFORM)
+    steps.run("ps5_port", port_fp, lambda: ps5.build_port(lifter, vd, ps5dir, a.jobs))
+    steps.run("ps5_title", fingerprint(port_fp, "title"), lambda: ps5.build_title(lifter, vd, ps5dir, a.jobs))
+    result = {}
+    steps.run("ps5_link", fingerprint(port_fp, "link"), lambda: result.update(app=ps5.link(lifter, ps5dir)))
+    app = result.get("app") or os.path.join(ps5dir, "dist", ps5.TITLE_ID)
+    if a.install:
+        dest = os.path.abspath(a.install)
+        files = [] if a.no_install_files else src.files()
+        out = os.path.join(dest, ps5.TITLE_ID)
+        steps.run("ps5_install", fingerprint(copy["id"], dest, len(files), port_fp, time.time()),
+                  lambda: ps5.install(app, elf, None if a.no_install_files else src, files, dest, progress("installing")))
+        log.info("installed: %s" % out)
+    log.info("BUILD-DONE")
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "gui":
         from .gui import main as gui_main
@@ -111,6 +142,8 @@ def main():
     p.add_argument("--elf", help="an EBOOT.elf you decrypted yourself (when the decryption module is absent)")
     p.add_argument("--toolchain", default="auto", choices=["auto", "msvc", "llvm-mingw", "clang"],
                    help="auto: the bundled llvm-mingw when there is a tools folder, else Visual Studio (Linux: clang)")
+    p.add_argument("--target", default="pc", choices=["pc", "ps5"],
+                   help="pc: this computer (Windows or Linux); ps5: a jailbroken PS5 title folder")
     p.add_argument("--march", default="")
     p.add_argument("--jobs", type=int)
     p.add_argument("--no-install-files", action="store_true")

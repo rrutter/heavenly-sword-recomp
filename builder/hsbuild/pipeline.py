@@ -118,8 +118,9 @@ class Lifter:
             mod = os.path.join("jobmods", t["module"])
             tree = os.path.join(self.extra, mod, "nt_tree.c")
             self.run(self.script("spu_native_tree_jm.py"), os.path.join(plain, mod, "spu_recomp.c"), tree,
-                     "--against", os.path.join(self.extra, mod, "spu_recomp.c"), *t["roots"])
-            self.run(self.script("jm_tree_patch.py"), "rename:" + t["name"], tree)
+                     "--against", os.path.join(self.extra, mod, "spu_recomp.c"), *t.get("args", []), *t["roots"])
+            if t.get("rename", True):
+                self.run(self.script("jm_tree_patch.py"), "rename:" + t["name"], tree)
             if t.get("kernel_gen") == "anim":
                 with open(tree, encoding="utf-8") as f:
                     has = "\n    L_10EE8:;\n" in f.read()

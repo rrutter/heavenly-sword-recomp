@@ -59,14 +59,14 @@ def _place(src_open, src_size, dst, link_from=None):
     os.replace(dst + ".part", dst)
 
 
-def install_game_files(src, files, dest, cb=None):
-    """Copy (or hard-link) every listed disc file from the GameSource into dest/disc."""
+def install_game_files(src, files, dest, cb=None, sub="disc"):
+    """Copy (or hard-link) every listed disc file from the GameSource into dest/<sub> (dest itself when sub is empty)."""
     total = sum(src.size(p) for p in files)
     done = 0
     for p in files:
         n = src.size(p)
         link = os.path.join(src.root, p) if getattr(src, "kind", "") == "folder" else None
-        _place(lambda p=p: src.open(p), n, os.path.join(dest, "disc", *p.split("/")), link)
+        _place(lambda p=p: src.open(p), n, os.path.join(dest, *([sub] if sub else []), *p.split("/")), link)
         done += n
         if cb:
             cb(done, total, p)

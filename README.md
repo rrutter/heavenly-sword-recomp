@@ -25,9 +25,11 @@ Status: playable start to finish on the PS5 and on Windows.
 - **Your own copy of the game**: US disc BCUS98132, version 1.00, as a folder (PS3_GAME inside), a
   decrypted .iso, or an encrypted .iso with its `.dkey` file next to it (same name). The builder
   checks it against known copies (hashes only) and stops on any other version or a modified copy.
-  The 1.10 update and other regions are not supported yet.
-- **A 64-bit PC**: Windows 10 or 11 (Linux builder coming), about 30 GB free, 8 GB of memory or
-  more, and a graphics card with Vulkan (any recent NVIDIA, AMD or Intel driver).
+  **Version 1.10 (the update) is not supported and won't be.** A copy with the 1.10 update's
+  EBOOT is refused: copy the disc again, without the update. Other regions will come later.
+- **A 64-bit PC**: Windows 10 or 11, or Linux on x86-64, about 30 GB free, 8 GB of memory or
+  more, and a graphics card with Vulkan and 2 GB of graphics memory (the game uses about 0.7 GB;
+  an RTX 5090 runs it at about 13% load). The processor does most of the work.
 - **No internet connection during the build.** Nothing is downloaded while building: every
   tool and library comes with the builder (or, for the source route below, you install it
   yourself first).
@@ -56,6 +58,36 @@ What the zip contains (about 640 MB, no game files):
 | CMake 4.5, Ninja 1.13 | Build system | BSD 3-Clause / Apache 2.0 |
 | glslang (static libraries) | Translates the game's shaders for Vulkan | BSD 3-Clause and others |
 | Vulkan-Headers 1.4.363 | Vulkan API headers | Apache 2.0 / MIT |
+
+## Building on Linux
+
+Unpack **HeavenlySwordBuilder-linux.tar.gz** anywhere and run `./heavenly-sword-builder.sh` in a
+terminal. It needs a few tools from your distribution first and names any that are missing:
+
+| Distribution | Install |
+| --- | --- |
+| Debian, Ubuntu, Mint, Pop!_OS | `sudo apt install python3-venv cmake ninja-build clang libsdl2-2.0-0` |
+| Fedora | `sudo dnf install python3 cmake ninja-build clang SDL2` |
+| Arch, Manjaro | `sudo pacman -S python cmake ninja clang sdl2` |
+
+The rest comes in the bundle: the SDL2 and Vulkan headers, glslang built for Linux, pycryptodome
+(installed into a private Python environment beside the builder on first start). The game uses
+your system's SDL2 library and Vulkan driver (Mesa's RADV for AMD, NVIDIA's own, Intel's ANV).
+Then the same page opens in your browser as on Windows, and **play.sh** in the install folder
+starts the game. So far it has only been tested on Ubuntu 24.04 with clang 20, inside Windows
+(WSL) and with software graphics, not yet on a real Linux PC: bug reports are welcome. A Steam
+Deck has no compiler; building on a PC and copying the install folder over may work, but nobody
+has tried it yet.
+
+## Building for a jailbroken PS5
+
+The builder can make the PS5 version instead: choose **A jailbroken PS5** on its first page. It
+makes a homebrew title folder, `PPSA99202`, with the game inside; copy it to an exFAT USB drive
+as `homebrew/PPSA99202` and start it from the PS5's home screen. The parts for it come with the
+builder (`tools/ps5-kit`: the PS5 payload SDK, PS5 Vulkan/RADV and the title template, each with
+its source and licence in `SOURCES.txt`). On Windows the PS5 compiler (LLVM 20) comes with it
+too; on Linux install LLVM 20 (`sudo apt install clang-20 lld-20 llvm-20` on Debian and Ubuntu).
+The PS5 build takes much longer than the PC one, about 1.5 hours on a recent 8-core PC.
 
 ## Building from source
 

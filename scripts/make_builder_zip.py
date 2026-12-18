@@ -9,6 +9,8 @@ Lays out <out>/HeavenlySwordBuilder:
     python/                        Python (embeddable) + pycryptodome
     tools/                         llvm-mingw (x86_64 only), CMake, Ninja, glslang (built with that
                                    llvm-mingw), Vulkan-Headers
+    tools/ps5-kit, llvm-20.1.2-ps5 (with --ps5-kit / --ps5-llvm) the PS5 output: payload SDK, RADV, link
+                                   parts, title template, glslang for the PS5, LLVM 20.1.2 (see ps5-kit/SOURCES.txt)
     src/                           the public repos (no .git)
     LICENSES.txt                   what each part is and its licence
 Nothing from the game is inside: run scripts/leakscan.py --tree on src/ before publishing.
@@ -50,6 +52,10 @@ tools/cmake-*              CMake (BSD 3-Clause)
 tools/ninja                Ninja (Apache 2.0)
 tools/glslang-mingw        glslang (BSD 3-Clause and others, see LICENSE.txt in it), built with llvm-mingw
 tools/vulkan-headers       Vulkan-Headers (Apache 2.0 / MIT)
+tools/ps5-kit              the PS5 output's parts: PS5 payload SDK and PS5_Vulkan link parts (GPL-3.0-or-later),
+                           RADV/Mesa (MIT and others), PS5 title template (MIT), glslang; each part's source,
+                           revision and licence in tools/ps5-kit/SOURCES.txt
+tools/llvm-*-ps5           LLVM 20.1.2, official Windows release (Apache 2.0 with LLVM exception)
 
 No game data, no translated game code. The builder makes the game from your own copy, on your PC,
 and downloads nothing while it builds. The program it makes is for your own use: don't share it.
@@ -84,6 +90,8 @@ def main():
     ap.add_argument("--dl", required=True)
     ap.add_argument("--glslang", required=True, help="glslang-mingw install folder (include/, lib/)")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--ps5-kit", help="the PS5 kit folder (sdk, pv, radv, title, glslang, builtins, bin, src)")
+    ap.add_argument("--ps5-llvm", help="LLVM 20.1.2 for Windows, unpacked (the PS5 compiler)")
     ap.add_argument("--zip", action="store_true")
     a = ap.parse_args()
     root = os.path.join(os.path.abspath(a.out), "HeavenlySwordBuilder")
@@ -119,6 +127,22 @@ def main():
     unzip(os.path.join(a.dl, "ninja-win.zip"), os.path.join(tools, "ninja"))
     unzip(os.path.join(a.dl, "vulkan-headers-1.4.363.0.zip"), os.path.join(tools, "vulkan-headers"), strip=True)
     shutil.copytree(a.glslang, os.path.join(tools, "glslang-mingw"))
+
+    if a.ps5_kit:
+        print("ps5-kit, llvm for the PS5")
+        shutil.copytree(a.ps5_kit, os.path.join(tools, "ps5-kit"),
+                        ignore=shutil.ignore_patterns("win", "__pycache__"))
+        shutil.rmtree(os.path.join(tools, "ps5-kit", "title", "hs"), ignore_errors=True)   # the builder lays ps5title/ over it
+        dst = os.path.join(tools, "llvm-20.1.2-ps5")
+        os.makedirs(os.path.join(dst, "bin"))
+        for exe in ("clang.exe", "clang++.exe", "ld.lld.exe", "llvm-ar.exe", "llvm-ranlib.exe", "llvm-nm.exe"):
+            shutil.copy2(os.path.join(a.ps5_llvm, "bin", exe), os.path.join(dst, "bin", exe))
+        for dll in glob.glob(os.path.join(a.ps5_llvm, "bin", "*.dll")):
+            shutil.copy2(dll, os.path.join(dst, "bin"))
+        shutil.copytree(os.path.join(a.ps5_llvm, "lib", "clang"), os.path.join(dst, "lib", "clang"))
+        for f in ("LICENSE.TXT", "README.md"):
+            if os.path.isfile(os.path.join(a.ps5_llvm, f)):
+                shutil.copy2(os.path.join(a.ps5_llvm, f), dst)
 
     print("src")
     shutil.copytree(a.src, os.path.join(root, "src"),
