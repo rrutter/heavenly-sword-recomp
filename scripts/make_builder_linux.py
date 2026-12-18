@@ -82,7 +82,7 @@ def main():
         if not os.path.isdir(src):
             sys.exit("missing " + src)
         shutil.copytree(src, os.path.join(root, "tools", t), symlinks=False,
-                        ignore=shutil.ignore_patterns("__pycache__", "win", "configure.log"))
+                        ignore=shutil.ignore_patterns("__pycache__", "win", "configure.log", "LABLOG.md", "QUEST.md"))
     shutil.rmtree(os.path.join(root, "tools", "ps5-kit", "title", "hs"), ignore_errors=True)
     os.makedirs(os.path.join(root, "wheels"))
     for w in glob.glob(os.path.join(a.wheels, "*.whl")):

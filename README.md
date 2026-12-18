@@ -48,7 +48,7 @@ follow the page it opens in your browser (served on 127.0.0.1 only, never on the
 
 About 10 to 15 minutes on a recent 8-core PC. The game only ever exists on your machine.
 
-What the zip contains (about 640 MB, no game files):
+What the zip contains (no game files):
 
 | Part | What for | Licence |
 | --- | --- | --- |
@@ -58,6 +58,8 @@ What the zip contains (about 640 MB, no game files):
 | CMake 4.5, Ninja 1.13 | Build system | BSD 3-Clause / Apache 2.0 |
 | glslang (static libraries) | Translates the game's shaders for Vulkan | BSD 3-Clause and others |
 | Vulkan-Headers 1.4.363 | Vulkan API headers | Apache 2.0 / MIT |
+| PS5 parts (`tools/ps5-kit`) | PS5 payload SDK, PS5 Vulkan/RADV, title template; only for the PS5 version. Sources and revisions in its `SOURCES.txt` | GPL-3.0-or-later, MIT and others |
+| LLVM 20.1.2 | The PS5 version's compiler | Apache 2.0 with LLVM exception |
 
 ## Building on Linux
 

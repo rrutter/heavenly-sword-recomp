@@ -131,7 +131,7 @@ def main():
     if a.ps5_kit:
         print("ps5-kit, llvm for the PS5")
         shutil.copytree(a.ps5_kit, os.path.join(tools, "ps5-kit"),
-                        ignore=shutil.ignore_patterns("win", "__pycache__"))
+                        ignore=shutil.ignore_patterns("win", "__pycache__", "configure.log", "LABLOG.md", "QUEST.md"))
         shutil.rmtree(os.path.join(tools, "ps5-kit", "title", "hs"), ignore_errors=True)   # the builder lays ps5title/ over it
         dst = os.path.join(tools, "llvm-20.1.2-ps5")
         os.makedirs(os.path.join(dst, "bin"))
