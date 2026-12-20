@@ -80,6 +80,23 @@ Known: the heaviest fights on the PS5 still drop below 30, and short sound dropo
   tool and library comes with the builder (or, for the source route below, you install it
   yourself first).
 
+## Controllers
+
+**DualSense support is built in**, and all play testing, on the PS5 and on Windows, was done with a
+PS5 DualSense.
+
+| Version | Controllers |
+| --- | --- |
+| PS5 | The console's own DualSense, with motion aiming. |
+| Windows | DualSense, DualSense Edge or DualShock 4, by USB or Bluetooth, with nothing else to install and with motion aiming as on the PS3's SIXAXIS. Xbox and other XInput controllers work too, without motion; if both kinds are connected, the XInput one is used. |
+| Linux | Through SDL2, which knows the DualSense, DualShock 4, Xbox and many others, without motion for now. Not tested with a real controller yet. |
+
+There is no rumble: the disc's version 1.00 has none (the PS3's update 1.10 added it).
+
+With no controller, the keyboard works as a stand-in on the PC: arrow keys to move, Z / X / A / S for
+cross / circle / square / triangle, Q / W for L1 / R1, 1 / 2 for L2 / R2, Enter for Start, Tab for
+Select. The game was made for a controller, so use one if you can.
+
 ## Building (one-zip builder, Windows)
 
 Unzip **HeavenlySwordBuilder.zip** anywhere, double-click **Heavenly Sword Builder.cmd**, and
