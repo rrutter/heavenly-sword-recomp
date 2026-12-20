@@ -87,6 +87,12 @@ set_source_files_properties("${HS_NATIVE_DIR}/hs_fmod_native_mix.c"
                                       "${HS_NATIVE_DIR}/hs_fmod_native_mixloops.c"
                                       "${HS_NATIVE_DIR}/hs_fmod_native_copy.c" PROPERTIES
     INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-O2")
+# hs_fmod_dct64.inc / hs_fmod_dct36.inc made from the player's own game (scripts/fmod_dct_gen.py, the builder)
+if(HS_SPU_EXTRA_DIR AND EXISTS "${HS_SPU_EXTRA_DIR}/hs_fmod_dct64.inc")
+    set_source_files_properties("${HS_NATIVE_DIR}/hs_fmod_native_dct.c" "${HS_NATIVE_DIR}/hs_fmod_native_dct36.c" PROPERTIES
+        INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu;${HS_SPU_EXTRA_DIR}")
+    message(STATUS "sound mixer: generated dct64 and dct36 from ${HS_SPU_EXTRA_DIR}")
+endif()
 if(MSVC)
     target_link_options(${PORT_TARGET} PRIVATE "/MAP:${CMAKE_BINARY_DIR}/MyGameRecomp.map")
 else()

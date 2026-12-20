@@ -129,6 +129,8 @@ class Lifter:
             for p in t.get("patches", []):
                 self.run(self.script("jm_tree_patch.py"), p, tree)
         shutil.rmtree(plain, ignore_errors=True)
+        # the sound mixer's two generated functions (port/native's hs_fmod_native_dct*.c include them)
+        self.run(self.script("fmod_dct_gen.py"), self.elf, self.extra)
 
     def lift(self, vd):
         self.ppu(vd)
