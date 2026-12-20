@@ -96,7 +96,8 @@ def port_args(lifter, vd, bdir):
             "-DHS_SPU_EXTRA_DIR=" + _fwd(lifter.extra), "-DPORT_SPU_INPUTS=" + _fwd(lifter.elf),
             "-DPORT_EXTENSIONS=" + _fwd(os.path.join(REPO, "port", "cmake", "hs_spu_extra.cmake")),
             "-DPS3RECOMP_VULKAN_INCLUDE_DIR=" + _fwd(os.path.join(kit, "radv", "include")),
-            "-DPS3RECOMP_GLSLANG_ROOT=" + _fwd(os.path.join(kit, "glslang"))]
+            "-DPS3RECOMP_GLSLANG_ROOT=" + _fwd(os.path.join(kit, "glslang")),
+            "-DPython3_EXECUTABLE=" + _fwd(lifter.py)]           # the builder's own Python (none may be installed)
     for k, v in list(PLATFORM.items()) + list(vd["ps5"]["cmake"].items()):
         args.append("-D%s=%s" % (k, v.replace("${REPO}", _fwd(REPO))))
     return args

@@ -132,7 +132,10 @@ def configure_args(lifter, vd, build_dir, toolchain, march, jobs=None):
             "-DPORT_EXTENSIONS=" + os.path.join(REPO, "port", "cmake", "hs_spu_extra.cmake").replace("\\", "/"),
             "-DPS3RECOMP_RSX_VULKAN=ON",
             "-DHS_PPU_MARCH=" + (march or ""), "-DHS_SPU_MARCH=" + (march or ""),
-            "-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=RelWithDebInfo;Release"]
+            "-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=RelWithDebInfo;Release",
+            # the build runs a few of this repo's scripts: with the Python running the builder (the one-zip builder's
+            # own), so a PC with no Python installed builds too
+            "-DPython3_EXECUTABLE=" + lifter.py.replace("\\", "/")]
     for k, v in vd.get("cmake", {}).items():
         args.append("-D%s=%s" % (k, v))
     if toolchain == "msvc":

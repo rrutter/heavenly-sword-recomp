@@ -114,6 +114,9 @@ def main():
     pth = glob.glob(os.path.join(py, "python*._pth"))[0]
     with open(pth, "a", encoding="utf-8") as f:
         f.write("Lib\\site-packages\n")
+        # the embeddable Python does not put a script's own folder on sys.path, and the build's scripts import their
+        # neighbours: these two folders are where they live
+        f.write("..\\src\\ps3recomp\\tools\n..\\src\\scripts\n")
 
     print("llvm-mingw")
     unzip(os.path.join(a.dl, "llvm-mingw-20260407-ucrt-x86_64.zip"), tools)
