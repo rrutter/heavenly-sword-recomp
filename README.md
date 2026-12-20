@@ -90,12 +90,13 @@ PS5 DualSense.
 | Version | Controllers |
 | --- | --- |
 | PS5 | The console's own DualSense, with motion aiming. |
-| Windows | DualSense, DualSense Edge or DualShock 4, by USB or Bluetooth, with nothing else to install and with motion aiming as on the PS3's SIXAXIS. Xbox and other XInput controllers work too, without motion; if both kinds are connected, the XInput one is used. |
+| Windows | DualSense, DualSense Edge or DualShock 4, by USB or Bluetooth, with nothing else to install and with motion aiming as on the PS3's SIXAXIS. Xbox and other XInput controllers work too, but they have no motion sensor: the game's motion aiming (aftertouch, steering an arrow or cannonball in flight with the controller) is not there on them. If both kinds are connected, the XInput one is used. Other controllers (DirectInput) are not read; Steam Input can present them as an Xbox controller. |
 | Linux | Through SDL2, which knows the DualSense, DualShock 4, Xbox and many others, without motion for now. Not tested with a real controller yet. |
 
 There is no rumble: the disc's version 1.00 has none (the PS3's update 1.10 added it).
 
-With no controller, the keyboard works as a stand-in on the PC: arrow keys to move, Z / X / A / S for
+With no controller found, the keyboard works as a stand-in on the PC (it is also the quick test when the game
+seems to wait at the title screen: press Enter for Start): arrow keys to move, Z / X / A / S for
 cross / circle / square / triangle, Q / W for L1 / R1, 1 / 2 for L2 / R2, Enter for Start, Tab for
 Select. The game was made for a controller, so use one if you can.
 
