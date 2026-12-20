@@ -120,7 +120,8 @@ def build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev):
         files = [] if a.no_install_files else src.files()
         out = os.path.join(dest, ps5.TITLE_ID)
         steps.run("ps5_install", fingerprint(copy["id"], dest, len(files), port_fp, time.time()),
-                  lambda: ps5.install(app, elf, None if a.no_install_files else src, files, dest, progress("installing")))
+                  lambda: ps5.install(app, elf, None if a.no_install_files else src, files, dest, progress("installing"),
+                                      ps5.env_text(vd)))
         log.info("installed: %s" % out)
     log.info("BUILD-DONE")
     return 0

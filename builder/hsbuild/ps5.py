@@ -174,7 +174,16 @@ log hs-log-<n>.txt) stays inside this folder on the drive.
 """ % (TITLE_ID, TITLE_ID)
 
 
-def install(app, elf, src, files, dest, progress=None):
+def env_text(vd):
+    """The proven settings the PS5 version ships with (hs-env.txt)."""
+    name = vd["ps5"].get("env")
+    if not name:
+        return ENV_TEMPLATE
+    with open(os.path.join(REPO, "builder", "data", name), encoding="utf-8") as f:
+        return f.read()
+
+
+def install(app, elf, src, files, dest, progress=None, env_text=None):
     """<dest>/PPSA99202/: the title, the decrypted EBOOT (hs-eboot.elf) and the game files under
     games/Heavenly Sword BCUS98132/ (title_main.cpp's layout). Returns the title folder."""
     from .install import install_game_files
@@ -189,7 +198,7 @@ def install(app, elf, src, files, dest, progress=None):
         install_game_files(src, files, os.path.join(out, "games", "Heavenly Sword BCUS98132"), progress, sub="")
     if not os.path.isfile(os.path.join(out, "hs-env.txt")):
         with open(os.path.join(out, "hs-env.txt"), "w", newline="\n") as f:
-            f.write(ENV_TEMPLATE)
+            f.write(env_text or ENV_TEMPLATE)
     with open(os.path.join(dest, "README-PS5.txt"), "w", newline="\r\n" if os.name == "nt" else "\n") as f:
         f.write(README)
     return out

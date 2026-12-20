@@ -41,6 +41,7 @@
   "ps5": {
     "_about": "The PS5 build's game settings, as the gold PS5 build (flight 119 onward); the platform flags are in hsbuild/ps5.py.",
     "link_order": "BCUS98132-1.00-ps5-order.txt",
+    "env": "BCUS98132-1.00-ps5-env.txt",
     "cmake": {
       "PORT_RECOMP_OPT": "-include \"${REPO}/port/ext/hs_mm_exp.h\" -DHS_MM_EXP=5",
       "HS_PHYS_VERIFY_HOOKS": "spu_71a901c9,spu_00cf582e",
