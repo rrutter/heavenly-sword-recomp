@@ -47,6 +47,8 @@ def cmd_build(a):
         a.toolchain = default_toolchain()
     work = os.path.abspath(a.work)
     log = Log(os.path.join(work, "build.log"))
+    from . import __version__
+    log.info("Heavenly Sword Builder %s, target %s" % (__version__, a.target))
     steps = Steps(work, log)
     v = scanmod.scan(a.source)
     log.info(str(v))

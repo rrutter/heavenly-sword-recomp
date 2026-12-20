@@ -207,6 +207,9 @@ def install(app, elf, src, files, dest, progress=None, env_text=None):
     if not os.path.isfile(os.path.join(out, "hs-env.txt")):
         with open(os.path.join(out, "hs-env.txt"), "w", newline="\n") as f:
             f.write(env_text or ENV_TEMPLATE)
+    from . import __version__
+    with open(os.path.join(out, "hs-builder.txt"), "w", newline="\n") as f:      # for bug reports: what made this folder
+        f.write("Heavenly Sword Builder %s\n" % __version__)
     with open(os.path.join(dest, "README-PS5.txt"), "w", newline="\r\n" if os.name == "nt" else "\n") as f:
         f.write(README)
     return out

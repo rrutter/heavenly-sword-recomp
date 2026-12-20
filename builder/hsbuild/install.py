@@ -12,6 +12,8 @@ Nothing here is ever uploaded; the folder holds the player's own game, so it sta
 """
 import os, shutil, stat
 
+from . import __version__
+
 LAUNCH_CMD = r"""@echo off
 rem Heavenly Sword (native build made on this PC from your own copy)
 setlocal EnableDelayedExpansion
@@ -23,7 +25,11 @@ if exist "%HERE%hs-env.txt" (
 )
 if not exist "%HERE%play" mkdir "%HERE%play"
 cd /d "%HERE%play"
-"%HERE%HeavenlySword.exe" "%HERE%game\EBOOT.elf" "%HERE%disc" > "%HERE%play\play.log" 2>&1
+rem the log's first lines say what made this game and what it runs on (for bug reports)
+echo Heavenly Sword Builder @VERSION@> "%HERE%play\play.log"
+echo CPU: !PROCESSOR_IDENTIFIER!, !NUMBER_OF_PROCESSORS! logical processors>> "%HERE%play\play.log"
+ver >> "%HERE%play\play.log"
+"%HERE%HeavenlySword.exe" "%HERE%game\EBOOT.elf" "%HERE%disc" >> "%HERE%play\play.log" 2>&1
 """
 
 LAUNCH_SH = """#!/bin/sh
@@ -34,7 +40,11 @@ if [ -f "$HERE/hs-env.txt" ]; then
   while IFS='=' read -r k v; do case "$k" in ''|'#'*) ;; *) export "$k=$v";; esac; done < "$HERE/hs-env.txt"
 fi
 mkdir -p "$HERE/play" && cd "$HERE/play"
-exec "$HERE/HeavenlySword" "$HERE/game/EBOOT.elf" "$HERE/disc" > "$HERE/play/play.log" 2>&1
+# the log's first lines say what made this game and what it runs on (for bug reports)
+{ echo "Heavenly Sword Builder @VERSION@"
+  echo "CPU: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ //'), $(nproc 2>/dev/null) logical processors"
+  echo "System: $(uname -sr)"; } > "$HERE/play/play.log"
+exec "$HERE/HeavenlySword" "$HERE/game/EBOOT.elf" "$HERE/disc" >> "$HERE/play/play.log" 2>&1
 """
 
 ENV_TEMPLATE = """# Heavenly Sword settings: NAME=value, one per line. Lines starting with # are ignored.
@@ -80,11 +90,11 @@ def install_build(exe, elf, dest):
     shutil.copy2(elf, os.path.join(dest, "game", "EBOOT.elf"))
     if win:
         with open(os.path.join(dest, "Play Heavenly Sword.cmd"), "w", newline="\r\n") as f:
-            f.write(LAUNCH_CMD)
+            f.write(LAUNCH_CMD.replace("@VERSION@", __version__))
     else:
         p = os.path.join(dest, "play.sh")
         with open(p, "w", newline="\n") as f:
-            f.write(LAUNCH_SH)
+            f.write(LAUNCH_SH.replace("@VERSION@", __version__))
         os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     envp = os.path.join(dest, "hs-env.txt")
     if not os.path.exists(envp):
