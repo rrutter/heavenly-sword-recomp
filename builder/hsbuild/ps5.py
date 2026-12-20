@@ -171,6 +171,9 @@ README = """Heavenly Sword for the PS5 (built on your PC from your own copy -- d
 Copy this whole folder, %s, to a USB drive (exFAT) as homebrew/%s, plug the drive into a
 jailbroken PS5 and start it from your homebrew launcher. Everything the game writes (saves, the
 log hs-log-<n>.txt) stays inside this folder on the drive.
+
+Leave at least 4 GB free on the drive besides this folder: at the first start the game installs about
+2 GB of its own data there, as it does on the PS3, and keeps a cache.
 """ % (TITLE_ID, TITLE_ID)
 
 
@@ -196,6 +199,10 @@ def install(app, elf, src, files, dest, progress=None, env_text=None):
     shutil.copy2(elf, os.path.join(out, "hs-eboot.elf"))
     if src is not None:
         install_game_files(src, files, os.path.join(out, "games", "Heavenly Sword BCUS98132"), progress, sub="")
+    pic1 = os.path.join(out, "games", "Heavenly Sword BCUS98132", "PS3_GAME", "PIC1.PNG")
+    if os.path.isfile(pic1):                     # the home screen's icon and background, from the player's own disc
+        from . import ps5art
+        ps5art.make(pic1, os.path.join(out, "sce_sys"))
     if not os.path.isfile(os.path.join(out, "hs-env.txt")):
         with open(os.path.join(out, "hs-env.txt"), "w", newline="\n") as f:
             f.write(env_text or ENV_TEMPLATE)
