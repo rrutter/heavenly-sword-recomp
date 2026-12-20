@@ -48,7 +48,9 @@ and a small frame logger.
 
 Loading from the title screen to the menu takes 3.7 seconds on the PS5 and about 14 to 16 on the PS3.
 
-On Windows, chapter 1-1 runs at 58 to 60 (Ryzen 9 9950X, RTX 5090).
+On Windows (Ryzen 9 9950X, RTX 5090) the game holds a steady 60, the most it is made to show.
+With that limit lifted for a test, and **without frame generation**, the same PC averaged about
+120 FPS in the 1-1 and 2-2 fights (Russ's recorded play, replayed), with stretches of 130 to 145.
 
 ## Testing
 
