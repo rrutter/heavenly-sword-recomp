@@ -95,6 +95,37 @@ Known: the heaviest fights on the PS5 still drop below 30, and short sound dropo
   tool and library comes with the builder (or, for the source route below, you install it
   yourself first).
 
+## The SPU programs
+
+The PS3's Cell processor gives a game six SPUs, small vector processors that do much of its heavy
+lifting. Heavenly Sword runs 16 programs on them. All 16 are translated to C like the rest of the
+game; on the PS5, 11 of them also run partly or wholly as **native code**, rewritten for the
+host CPU by hand or as call trees generated from the SPU code and checked against it.
+
+| SPU program | What it does | On the PS5 |
+| --- | --- | --- |
+| Job manager | hands the jobs below to the SPUs | native (on every system) |
+| Skinning | the bone matrices every skinned model is drawn with | native, by hand |
+| Visibility culling | which objects the camera and the shadow maps can see | native, with a hand-written kernel |
+| Cloth | flags and banners in the wind | native, four solved side by side |
+| Blend shapes | facial animation | native |
+| Character animation | animation trees into joint positions | mostly native |
+| Sound mixer (FMOD) | mixes every sound, decodes MPEG and ADPCM audio | the busiest parts native |
+| Havok collision detection | which bodies touch | partly native (582 call trees between the two) |
+| Havok solver | constraints, velocities, motion | partly native |
+| Army, second job | moves each battalion's soldiers | translated, hottest loops by hand |
+| Army, third job | the frame's soldier list | translated, its sort by hand |
+| Army, first job | hands out the other army jobs | translated |
+| Batch renderer | draw commands for the army | translated |
+| SPU renderer | draw commands for the scene | translated |
+| Hair and chains | Nariko's hair, sleeves, tassels | translated |
+| Water | waves and buoys | translated |
+
+Every native part keeps the translated code beside it: a switch runs the original instead,
+and a check mode runs both and compares the results bit for bit (memory, registers and
+transfers). That is how each one was proven before it was switched on. On Windows and Linux
+the translated code alone holds 60 FPS, so there only the job manager runs natively.
+
 ## Controllers
 
 **DualSense support is built in**, and all play testing, on the PS5 and on Windows, was done with a
