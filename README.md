@@ -67,8 +67,12 @@ blended frames, for fun.
   game's own code beside them and compares the results bit for bit. Before they were switched on,
   the checks ran over millions of calls without a difference (for example 2.5 million cloth flags
   and 1.5 million drawing jobs).
-- **Checked against a real PS3**: odd behaviour is compared with the console first. Some of it
-  turned out to be in the original game, and stays.
+- **Checked against a real PS3, side by side with the PS5**: a PS3 on Evilnat custom firmware ran
+  the disc's version 1.00 next to the jailbroken PS5, with a small frame logger added. It gave the
+  PS3 figures in the performance section (the time of every frame, and load times), and screenshots to
+  compare scenes with. Anything odd in the PS5 version is checked on the PS3 first. Some of it is
+  in the original game (a soldier running in place on a cliff in 1-4, a scenery jump while walking
+  there, wreckage and fires staying on the battlefield in 5-1), and stays as it is.
 
 Known: the heaviest fights on the PS5 still drop below 30, and short sound dropouts can happen there.
 
