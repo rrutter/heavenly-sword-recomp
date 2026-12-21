@@ -10,6 +10,11 @@ Windows, Linux and a jailbroken PS5, made by static recompilation.
 > A fan project. Not affiliated with, endorsed by or connected to Sony Interactive
 > Entertainment or Ninja Theory. *Heavenly Sword* is a trademark of its owner.
 
+**Graphics: Vulkan, not DirectX.** On Windows and Linux the game draws through Vulkan (any
+recent NVIDIA, AMD or Intel driver), and on the PS5 through Vulkan too, using RADV, Mesa's
+open-source Vulkan driver built for the console. The source tree still holds an early Direct3D 12
+renderer from before the switch; it is not used.
+
 ## What it is
 
 The game's PowerPC (PPU) and SPU programs are translated to C ahead of time and compiled for
