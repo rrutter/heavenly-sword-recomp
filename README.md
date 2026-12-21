@@ -90,8 +90,10 @@ PS5 DualSense.
 | Version | Controllers |
 | --- | --- |
 | PS5 | The console's own DualSense, with motion aiming. |
-| Windows | DualSense, DualSense Edge or DualShock 4, by USB or Bluetooth, with nothing else to install and with motion aiming as on the PS3's SIXAXIS. Xbox and other XInput controllers work too, but they have no motion sensor: the game's motion aiming (aftertouch, steering an arrow or cannonball in flight with the controller) is not there on them. If both kinds are connected, the XInput one is used. Other controllers (DirectInput) are not read; Steam Input can present them as an Xbox controller. |
-| Linux | Through SDL2, which knows the DualSense, DualShock 4, Xbox and many others, without motion for now. Not tested with a real controller yet. |
+| Windows | DualSense, DualSense Edge or DualShock 4, by USB or Bluetooth, with nothing else to install and with motion aiming as on the PS3's SIXAXIS. Xbox and other XInput controllers work too. They have no motion sensor, so on them the **left stick** stands in for tilting the controller in the game's motion aiming (aftertouch): it steers Kai's arrows, cannonballs, catapult shots and rockets in flight (push up and the shot climbs, left or right to turn). While you aim, the character stands still, so the left stick is free for it. If both kinds are connected, the XInput one is used. Other controllers (DirectInput) are not read; Steam Input can present them as an Xbox controller. |
+| Linux | Through SDL2, which knows the DualSense, DualShock 4, Xbox and many others, without motion for now: the left stick steers aftertouch shots, as on an Xbox controller. Not tested with a real controller yet. |
+
+A controller with a motion sensor (DualSense, DualShock 4, the PS5) keeps the real motion aiming, and its left stick is never used for it.
 
 There is no rumble: the disc's version 1.00 has none (the PS3's update 1.10 added it).
 
