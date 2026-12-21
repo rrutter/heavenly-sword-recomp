@@ -12,8 +12,8 @@ Windows, Linux and a jailbroken PS5, made by static recompilation.
 
 **Graphics: Vulkan, not DirectX.** On Windows and Linux the game draws through Vulkan (any
 recent NVIDIA, AMD or Intel driver), and on the PS5 through Vulkan too, using RADV, Mesa's
-open-source Vulkan driver built for the console. The source tree still holds an early Direct3D 12
-renderer from before the switch; it is not used.
+open-source Vulkan driver built for the console. (An early Direct3D 12 renderer from the
+project's first days was removed in builder 0.1.7; the game never used it.)
 
 ## What it is
 

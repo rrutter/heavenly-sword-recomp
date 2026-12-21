@@ -119,15 +119,6 @@ void on_prepare(const char*) {
      * whenever stderr is redirected; hundreds of lines a second through one
      * FILE lock slowed the game. PS3_VERBOSE=1 for debugging. */
     set_default("PS3_VERBOSE", "0");
-    /* Present without waiting for vsync. The frame clock presents and drains
-     * the RSX FIFO on one thread, so a vsync-blocked Present holds back the
-     * fence writes the game's main thread waits on. Chapter 1-1 battle from the
-     * chapter-1-1 snapshot (after the per-task log fix, which was most of the
-     * 54 -> 29 slide): vsync on 44-56 FPS, vsync off a flat 50-55. The game
-     * still caps itself at 60 through its own vblank pacing. D3D12_VSYNC=1 for
-     * vsync (no tearing). Proper fix (vsync without the stall): present off the
-     * drain thread -- docs/vulkan_port_todo.md. */
-    set_default("D3D12_VSYNC", "0");
     set_default("GCM_VBLANK_CATCHUP", "1");
     /* cellGcmSetWaitFlip lets the game build the next frame while the last
      * one is still on its way to the screen, one frame ahead at most (on a
