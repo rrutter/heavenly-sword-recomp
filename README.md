@@ -52,8 +52,9 @@ On Windows (Ryzen 9 9950X, RTX 5090) the game holds a steady 60, the most it is 
 With that limit lifted for a test, and **without frame generation**, the same PC averaged about
 120 FPS in the 1-1 and 2-2 fights (Russ's recorded play, replayed), with stretches of 130 to 145.
 
-Chasing a bigger number? See [Meme mode](#meme-mode): the counter reads about 3,150 FPS on that PC
-in chapter 2-2. The game itself still runs at 60 to 70; the rest are blended frames, for fun.
+Chasing a bigger number? Add `moarframes=true` (see [Meme mode](#meme-mode)): the counter reads
+about 3,150 FPS on that PC in chapter 2-2. The game itself still runs at 60 to 70; the rest are
+blended frames, for fun.
 
 ## Testing
 
@@ -108,9 +109,9 @@ Select. The game was made for a controller, so use one if you can.
 ## Meme mode
 
 For fun, and off unless you turn it on. Open `hs-env.txt` in the folder the game was installed to
-and add this line (or remove the `#` in front of the one already there):
+and add this line (a new install already has it with a `#` in front: just remove the `#`):
 
-    meme=true
+    moarframes=true
 
 Start the game: a counter in the top-left corner now counts every frame the PC puts on screen,
 thousands a second on a fast machine. The extra frames are blends of the two latest real frames,
