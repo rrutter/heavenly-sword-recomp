@@ -102,6 +102,19 @@ seems to wait at the title screen: press Enter for Start): arrow keys to move, Z
 cross / circle / square / triangle, Q / W for L1 / R1, 1 / 2 for L2 / R2, Enter for Start, Tab for
 Select. The game was made for a controller, so use one if you can.
 
+## Meme mode
+
+For fun, and off unless you turn it on. Open `hs-env.txt` in the folder the game was installed to
+and add this line (or remove the `#` in front of the one already there):
+
+    meme=true
+
+Start the game: a counter in the top-left corner now counts every frame the PC puts on screen,
+thousands a second on a fast machine. The extra frames are blends of the two latest real frames,
+so expect ghosting; the game itself still runs at its own speed. PC only (the PS5 version doesn't
+have it). The Linux version shares the code but it is untested there. To go back, delete the
+line (or put the `#` back).
+
 ## Building (one-zip builder, Windows)
 
 Unzip **HeavenlySwordBuilder.zip** anywhere, double-click **Heavenly Sword Builder.cmd**, and

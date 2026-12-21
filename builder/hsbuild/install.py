@@ -49,6 +49,9 @@ exec "$HERE/HeavenlySword" "$HERE/game/EBOOT.elf" "$HERE/disc" >> "$HERE/play/pl
 
 ENV_TEMPLATE = """# Heavenly Sword settings: NAME=value, one per line. Lines starting with # are ignored.
 # HS_SHOW_FPS=1
+# Meme mode (a joke, PC only): remove the # in front of meme=true below to show blended frames between the
+# real ones as fast as your PC can, counted in the corner. The game itself still runs at its own speed.
+# meme=true
 """
 
 
