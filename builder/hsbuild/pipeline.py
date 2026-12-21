@@ -4,6 +4,11 @@ Same steps, same order as scripts/lift.sh, scripts/lift_jobmods.sh, scripts/prom
 the *_native_gen.sh tree generators, driven from the version file (builder/data/<copy>.json) instead
 of addresses typed into shell scripts. Output goes to <work>/recompiled and <work>/spu_extra; the
 repo's own port/recompiled and port/spu_extra are never touched.
+
+Another edition of the game (a version file with "base_version", e.g. Europe BCES00078) is built
+from <work>/src: port/, scripts/, ps5title/ and the base edition's builder data with every game
+address turned into that edition's (scripts/version_port.py mirror, with its address map
+<version>.map.json). The SDK is always the repo's own.
 """
 import glob, json, os, re, shutil, subprocess, sys, time
 
@@ -20,10 +25,33 @@ def version_data(name):
         return json.load(f)
 
 
+def source_tree(vd, work):
+    """Where the lift and the build take the port from: the repo itself for the base version,
+    <work>/src (made by make_mirror) for another edition."""
+    return os.path.join(os.path.abspath(work), "src") if vd.get("base_version") else REPO
+
+
+def map_name(vd, name):
+    """The address map of an edition's version file <name>: "map" in it, else <name minus .json>.map.json."""
+    return vd.get("map") or name[:-len(".json")] + ".map.json"
+
+
+def make_mirror(lifter, vd, name):
+    """<work>/src for another edition: the repo's port/scripts/ps5title/builder translated with the
+    edition's address map (0 unresolved addresses, or the step fails), the SDK tools beside them."""
+    out = lifter.repo
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    os.makedirs(out)
+    lifter.run(os.path.join(REPO, "scripts", "version_port.py"), "mirror", os.path.join(DATA, map_name(vd, name)),
+               out, "--report", os.path.join(lifter.work, "mirror_report.txt"), cwd=REPO)
+
+
 class Lifter:
-    def __init__(self, elf, work, sdk=None, log=None, python=None):
+    def __init__(self, elf, work, sdk=None, log=None, python=None, repo=None):
         self.elf = os.path.abspath(elf)
         self.work = os.path.abspath(work)
+        self.repo = repo or REPO              # the port's tree: REPO, or an edition's mirror (source_tree)
         self.sdk = sdk or os.path.join(REPO, "ps3recomp")
         self.py = python or sys.executable
         self.log = log or Log(None)
@@ -31,7 +59,7 @@ class Lifter:
         self.ana = os.path.join(self.work, "analysis")
         self.extra = os.path.join(self.work, "spu_extra")
 
-    def run(self, *args, env=None, script=True):
+    def run(self, *args, env=None, script=True, cwd=None):
         cmd = [self.py, "-I"] + [str(a) for a in args] if script else [str(a) for a in args]
         if env is not None and not script:
             e = env                                   # a whole environment (a toolchain's)
@@ -41,7 +69,7 @@ class Lifter:
         self.log.cmd(cmd)
         # streamed line by line: the log grows while a long step runs, and a build tool's
         # "[n/m]" lines become progress for the window
-        p = subprocess.Popen(cmd, cwd=REPO, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, cwd=cwd or self.repo, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         lines, last = [], 0.0
         for raw in p.stdout:
             ln = raw.decode("utf-8", "replace").rstrip("\r\n")
@@ -61,7 +89,7 @@ class Lifter:
         return os.path.join(self.sdk, "tools", name)
 
     def script(self, name):
-        return os.path.join(REPO, "scripts", name)
+        return os.path.join(self.repo, "scripts", name)
 
     # ---------------------------------------------------------------- PPU
     def ppu(self, vd):

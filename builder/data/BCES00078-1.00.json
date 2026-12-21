@@ -1,0 +1,247 @@
+{
+ "_about": "Facts about one game version (another edition, carried from US 1.00 by scripts/version_port.py): where our hooks attach, which SPU job modules get which treatment. Addresses and labels only, never the game's bytes. The builder picks this file by the decrypted EBOOT's hash.",
+ "eboot_elf_sha256": "fa79594375749fb096b3fe161786fcb1c595878731f496aa12ca6baf6c1200b3",
+ "ppu": {
+  "hook_groups": [
+   {
+    "why": "Lua error recovery (setjmp/longjmp) -- port/ext/hs_lua_longjmp.cpp",
+    "override": [
+     "0x00370140",
+     "0x00E54768",
+     "0x00E5488C"
+    ]
+   },
+   {
+    "why": "the game's vector memcpy, native when HS_VCOPY=1 -- port/ext/hs_vcopy.cpp",
+    "override": [
+     "0x00B3793C"
+    ]
+   },
+   {
+    "why": "the transform hierarchy walk and its flag getter, prefetched when HS_HIER_PF=D -- port/ext/hs_hier.cpp",
+    "override": [
+     "0x006CF080",
+     "0x006D15DC"
+    ]
+   },
+   {
+    "why": "Havok's own worker-thread entry, the helper's entry when HS_HK_HELPERS=1 -- port/ext/hs_hkhelp.cpp",
+    "override": [
+     "0x009B6154"
+    ]
+   },
+   {
+    "why": "the game's collision filter (pair test), one PPU thread at a time while the helper is in a step -- hs_hooks.cpp hs_hk_filter",
+    "override": [
+     "0x009AFDE4"
+    ]
+   },
+   {
+    "why": "the animation lists: job submit, wait and unlink, cut into more jobs when HS_ANIM_SPLIT=N -- port/ext/hs_animsplit.cpp",
+    "override": [
+     "0x00B45F1C",
+     "0x00B47668",
+     "0x00B4772C"
+    ]
+   },
+   {
+    "why": "Havok's contact callback fires, skipped inside the agent sector job's PPU handler when HS_HK_QUIET=1 -- hs_hooks.cpp hs_hk_fire",
+    "override": [
+     "0x00BF6FEC",
+     "0x00BF7188",
+     "0x00BF7324",
+     "0x00BF74C0",
+     "0x00BCDDD8",
+     "0x00BCDF7C",
+     "0x00BCE120",
+     "0x00BCD754"
+    ]
+   },
+   {
+    "why": "the agent sector job's PPU handler (HS_HK_QUIET)",
+    "hook": [
+     "0x00BEFB9C"
+    ]
+   },
+   {
+    "why": "diagnostics of HS_HK_QUIET_LOG: TOI events added / handled, the game's four contact listeners",
+    "hook": [
+     "0x00C4D61C",
+     "0x00C4BF8C",
+     "0x009B49FC",
+     "0x009B495C",
+     "0x009B3F08",
+     "0x009B4A44"
+    ]
+   },
+   {
+    "why": "port hooks (hs_hooks.cpp): tutorial log, vblank count, job-list waits/publishes, Havok step spans",
+    "hook": [
+     "0x0056222C",
+     "0x005622B0",
+     "0x00562408",
+     "0x005624B8",
+     "0x00779CD8",
+     "0x00BD5DA0",
+     "0x00BEDBAC",
+     "0x00CAE200",
+     "0x00CAE254",
+     "0x00CAE47C",
+     "0x00CAE504",
+     "0x00E24220"
+    ]
+   },
+   {
+    "why": "HS_CLIP_SPIN: the culling poll asked in a spin by the render preparation (hs_hooks.cpp clip_spin_after)",
+    "hook": [
+     "0x00CADDE0"
+    ]
+   }
+  ],
+  "defines_on": [
+   "PPU_CR_LOCAL"
+  ]
+ },
+ "spu": {
+  "policy_module": {
+   "ea": "0x1009A900",
+   "size": 11136
+  },
+  "jobmod_extra_funcs": {
+   "b2bca4270516": "0x13C00,0x13C1C,0x13C7C",
+   "7e05bf1b10ed": "0x12BB8"
+  },
+  "trees": [
+   {
+    "name": "bs",
+    "module": "jobmod_925bbb868be3_e25B0",
+    "roots": [
+     "5530",
+     "4D50"
+    ],
+    "patches": [
+     "bs_k5530",
+     "bs_k4d50"
+    ]
+   },
+   {
+    "name": "anim",
+    "module": "jobmod_b2bca4270516_e0040",
+    "roots": [
+     "D7E0",
+     "10EE8",
+     "6940",
+     "52C0"
+    ],
+    "kernel_gen": "anim",
+    "patches": [
+     "anim_k10ee8",
+     "anim_k6940",
+     "anim_k52c0"
+    ]
+   },
+   {
+    "name": "clip",
+    "module": "jobmod_aff836ee08f2_e3578",
+    "roots": [
+     "57B8"
+    ],
+    "rename": false,
+    "args": [
+     "--fast",
+     "5518=HS_CLIP_5518_FAST",
+     "--pre",
+     "4088=hs_clip_casc",
+     "--include",
+     "hs_clip_kernel.h"
+    ]
+   },
+   {
+    "name": "flags",
+    "module": "jobmod_56273c8e9287_e17E0",
+    "roots": [
+     "4138"
+    ],
+    "patches": [
+     "flags_k4268"
+    ]
+   },
+   {
+    "name": "army2",
+    "module": "jobmod_f1c0f81adb70_e8BD8",
+    "roots": [
+     "66C8"
+    ],
+    "args": [
+     "--cases",
+     "66C8=6A88,7E00,7F60,7FD8,8018,80B0,8200,8230,82F8,8328,8650",
+     "--memo",
+     "66C8=7A58"
+    ]
+   },
+   {
+    "name": "army3",
+    "module": "jobmod_00ca79eb6add_e6840",
+    "roots": [
+     "4038",
+     "8BA8"
+    ],
+    "args": [
+     "--memo",
+     "4038=90B0,9F00",
+     "--memo",
+     "8BA8=90B0,9F00"
+    ]
+   },
+   {
+    "name": "bren",
+    "module": "jobmod_f5715cfdd695_e8068",
+    "roots": [
+     "A8E0"
+    ],
+    "args": [
+     "--dead",
+     "--cases",
+     "7A98=7D60,9078,90A0,9070",
+     "--cases",
+     "54C0=56A8,5918,5888,56A0,5738",
+     "--cases",
+     "42F0=4110,4240,4250,4260,4270,4280,4290,42A0,42B0,42C0,42D0,42E0",
+     "--loops",
+     "hs_bren_loops_on"
+    ]
+   }
+  ]
+ },
+ "cmake": {
+  "HS_ANIM_NATIVE_TREES": "ON",
+  "HS_ANIM_ROOTS": "D7E0 10EE8",
+  "HS_BS_NATIVE_TREES": "ON"
+ },
+ "ps5": {
+  "_about": "The PS5 build's game settings, as the gold PS5 build (flight 119 onward); the platform flags are in hsbuild/ps5.py.",
+  "link_order": "BCUS98132-1.00-ps5-order.txt",
+  "env": "BCUS98132-1.00-ps5-env.txt",
+  "cmake": {
+   "PORT_RECOMP_OPT": "-include \"${REPO}/port/ext/hs_mm_exp.h\" -DHS_MM_EXP=5",
+   "HS_PHYS_VERIFY_HOOKS": "spu_71a901c9,spu_00cf582e",
+   "HS_PHYS_NATIVE_TREES": "ON",
+   "HS_PHYS_NATIVE_TREES_V2": "ON",
+   "HS_PHYS_EV_HOOKS": "OFF",
+   "HS_SPU_RZ_IMAGES": "spu_33884ea3,spu_71a901c9,spu_00cf582e",
+   "HS_CLIP_NATIVE_TREES": "ON",
+   "HS_CLIP_NATIVE_DEFAULT": "3",
+   "HS_BS_NATIVE_TREES": "ON",
+   "HS_BS_NATIVE_DEFAULT": "0",
+   "HS_ANIM_NATIVE_TREES": "ON",
+   "HS_ANIM_NATIVE_DEFAULT": "0",
+   "HS_ANIM_ROOTS": "D7E0 10EE8 6940 52C0",
+   "HS_ANIM_FI_FINITE": "ON",
+   "HS_FLAGS_NATIVE_TREES": "ON",
+   "HS_FLAGS_NATIVE_DEFAULT": "0",
+   "HS_ARMY_NATIVE_TREES": "ON",
+   "HS_BREN_NATIVE_TREES": "ON"
+  }
+ },
+ "base_version": "BCUS98132-1.00.json"
+}

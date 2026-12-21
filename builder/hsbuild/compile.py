@@ -124,12 +124,12 @@ def sdl2_config(build_dir):
 
 
 def configure_args(lifter, vd, build_dir, toolchain, march, jobs=None):
-    args = ["-S", os.path.join(REPO, "port"), "-B", build_dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+    args = ["-S", os.path.join(lifter.repo, "port"), "-B", build_dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
             "-DPS3RECOMP_DIR=" + lifter.sdk.replace("\\", "/"),
             "-DRECOMP_DIR=" + lifter.rec.replace("\\", "/"),
             "-DHS_SPU_EXTRA_DIR=" + lifter.extra.replace("\\", "/"),
             "-DPORT_SPU_INPUTS=" + lifter.elf.replace("\\", "/"),
-            "-DPORT_EXTENSIONS=" + os.path.join(REPO, "port", "cmake", "hs_spu_extra.cmake").replace("\\", "/"),
+            "-DPORT_EXTENSIONS=" + os.path.join(lifter.repo, "port", "cmake", "hs_spu_extra.cmake").replace("\\", "/"),
             "-DPS3RECOMP_RSX_VULKAN=ON",
             "-DHS_PPU_MARCH=" + (march or ""), "-DHS_SPU_MARCH=" + (march or ""),
             "-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=RelWithDebInfo;Release",

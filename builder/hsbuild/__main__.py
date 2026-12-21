@@ -7,11 +7,11 @@
                      [--target pc|ps5] [--toolchain msvc|llvm-mingw|clang] [--march CPU] [--jobs N]
                      [--no-install-files]
 """
-import argparse, json, os, sys, time
+import argparse, hashlib, json, os, sys, time
 
 from . import scan as scanmod
 from .decrypt import make_elf, open_encrypted_iso
-from .pipeline import Lifter, version_data
+from .pipeline import Lifter, make_mirror, map_name, source_tree, version_data
 from .source import open_source
 from .steps import Log, Steps, fingerprint
 
@@ -58,13 +58,14 @@ def cmd_build(a):
     src = open_encrypted_iso(a.source) if encrypted else open_source(a.source)
     # an encrypted image: the quick scan cannot fingerprint the EBOOT; the decrypt step checks the ELF's hash
     kc = scanmod.known()
-    copy = next(c for c in kc["copies"] if c["id"] == (v.info.get("copy") or "BCUS98132-1.00"))
+    copy = next(c for c in kc["copies"] if c["id"] == v.info["copy"]) if v.info.get("copy") else \
+        next(c for c in kc["copies"] if c["status"] == "supported" and c["title_id"] == v.info.get("title_id"))
     vd = version_data(copy["version_data"])
     elf = os.path.join(work, "EBOOT.elf")
     steps.run("decrypt", fingerprint(copy["id"], a.elf), lambda: make_elf(src, elf, copy["eboot_elf"]["sha256"], a.elf))
 
-    lifter = Lifter(elf, work, log=log)
-    from .pipeline import REPO
+    lifter = Lifter(elf, work, log=log, repo=source_tree(vd, work))
+    from .pipeline import REPO, DATA
     import subprocess
     from . import __version__
 
@@ -75,6 +76,11 @@ def cmd_build(a):
             return ""
     rev = git_rev(REPO) or __version__
     srev = git_rev(lifter.sdk) or __version__
+    if vd.get("base_version"):           # another edition: the port's tree with its addresses, in <work>/src
+        with open(os.path.join(DATA, map_name(vd, copy["version_data"])), "rb") as f:
+            map_fp = hashlib.sha256(f.read()).hexdigest()
+        rev = fingerprint(rev, map_fp)   # every later step follows the mirror
+        steps.run("mirror", fingerprint(map_fp, rev, srev), lambda: make_mirror(lifter, vd, copy["version_data"]))
     steps.run("lift_ppu", fingerprint(vd["ppu"], rev, srev), lambda: lifter.ppu(vd))
     steps.run("lift_spu", fingerprint(vd["spu"], rev, srev), lambda: lifter.spu(vd))
 
@@ -123,7 +129,7 @@ def build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev):
         out = os.path.join(dest, ps5.TITLE_ID)
         steps.run("ps5_install", fingerprint(copy["id"], dest, len(files), port_fp, time.time()),
                   lambda: ps5.install(app, elf, None if a.no_install_files else src, files, dest, progress("installing"),
-                                      ps5.env_text(vd)))
+                                      ps5.env_text(vd, lifter.repo)))
         log.info("installed: %s" % out)
     log.info("BUILD-DONE")
     return 0

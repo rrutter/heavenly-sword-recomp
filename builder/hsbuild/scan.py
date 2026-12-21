@@ -81,9 +81,16 @@ def scan(path, hash_eboot=True):
                        "Pick the disc, the .iso file, or the folder that has PS3_GAME inside.", **info)
     region = kc["title_ids"][title]
     info["region"] = region
-    if title != "BCUS98132":
-        return Verdict("region", False, "This is the %s edition. Only the US edition works for now." % region,
-                       "Look for BCUS-98132 on the spine of the case.", **info)
+    ok_titles = []                      # the editions with a supported copy, in the list's order
+    for c in kc["copies"]:
+        if c["status"] == "supported" and c["title_id"] not in ok_titles:
+            ok_titles.append(c["title_id"])
+    if title not in ok_titles:
+        names = [kc["title_ids"][t] for t in ok_titles]
+        return Verdict("region", False, "This is the %s edition. Only the %s edition%s work%s for now." % (
+                           region, " and ".join(names), "s" if len(names) > 1 else "", "" if len(names) > 1 else "s"),
+                       "Look for %s on the spine of the case." % " or ".join(t[:4] + "-" + t[4:] for t in ok_titles),
+                       **info)
     if params.get("CATEGORY") == "GD" or params.get("APP_VER"):
         return Verdict("update", False, "These files are the 1.10 update, not the disc. Only the disc's own version 1.00 works.",
                        "Use your disc, or a copy made from the disc rather than from the PS3's hard drive.", **info)
@@ -99,7 +106,7 @@ def scan(path, hash_eboot=True):
         return Verdict("missing", False, "The game's EBOOT.BIN is missing.",
                        "Copy the whole disc again, including PS3_GAME/USRDIR.", **info)
     if not hash_eboot:
-        return Verdict("unchecked", True, "Heavenly Sword, US edition (EBOOT not checked yet).", **info)
+        return Verdict("unchecked", True, "Heavenly Sword, %s edition (EBOOT not checked yet)." % region, **info)
     size = src.size(eb)
     with src.open(eb) as f:
         digest = sha256_stream(f)

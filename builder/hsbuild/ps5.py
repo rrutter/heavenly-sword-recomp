@@ -90,16 +90,16 @@ def _fwd(p):
 
 def port_args(lifter, vd, bdir):
     kit = kit_dir()
-    args = ["-S", _fwd(os.path.join(REPO, "port")), "-B", _fwd(bdir), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+    args = ["-S", _fwd(os.path.join(lifter.repo, "port")), "-B", _fwd(bdir), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_TOOLCHAIN_FILE=" + _toolchain(),
             "-DPS3RECOMP_DIR=" + _fwd(lifter.sdk), "-DRECOMP_DIR=" + _fwd(lifter.rec),
             "-DHS_SPU_EXTRA_DIR=" + _fwd(lifter.extra), "-DPORT_SPU_INPUTS=" + _fwd(lifter.elf),
-            "-DPORT_EXTENSIONS=" + _fwd(os.path.join(REPO, "port", "cmake", "hs_spu_extra.cmake")),
+            "-DPORT_EXTENSIONS=" + _fwd(os.path.join(lifter.repo, "port", "cmake", "hs_spu_extra.cmake")),
             "-DPS3RECOMP_VULKAN_INCLUDE_DIR=" + _fwd(os.path.join(kit, "radv", "include")),
             "-DPS3RECOMP_GLSLANG_ROOT=" + _fwd(os.path.join(kit, "glslang")),
             "-DPython3_EXECUTABLE=" + _fwd(lifter.py)]           # the builder's own Python (none may be installed)
     for k, v in list(PLATFORM.items()) + list(vd["ps5"]["cmake"].items()):
-        args.append("-D%s=%s" % (k, v.replace("${REPO}", _fwd(REPO))))
+        args.append("-D%s=%s" % (k, v.replace("${REPO}", _fwd(lifter.repo))))
     return args
 
 
@@ -121,12 +121,12 @@ def build_title(lifter, vd, ps5dir, jobs=None):
     if os.path.isdir(title):
         shutil.rmtree(title)
     shutil.copytree(os.path.join(kit, "title"), title)
-    ovl = os.path.join(REPO, "ps5title")
+    ovl = os.path.join(lifter.repo, "ps5title")
     os.makedirs(os.path.join(title, "hs"), exist_ok=True)
     for f in ["hs.cmake", "title_main.cpp"] + [os.path.basename(p) for p in glob.glob(os.path.join(ovl, "hs_*.h"))]:
         shutil.copy(os.path.join(ovl, f), os.path.join(title, "hs", f))
     shutil.copy(os.path.join(ovl, "param.json"), os.path.join(title, "ps5", "sce_sys", "param.json"))
-    order = os.path.join(REPO, "builder", "data", vd["ps5"]["link_order"]) if vd["ps5"].get("link_order") else ""
+    order = os.path.join(lifter.repo, "builder", "data", vd["ps5"]["link_order"]) if vd["ps5"].get("link_order") else ""
     with open(os.path.join(title, "hs", "hs_paths.cmake"), "w", encoding="utf-8", newline="\n") as f:
         f.write('set(HS_REPO "%s")\nset(HS_PS5_BUILD "%s")\nset(HS_PORT_BUILD "%s")\nset(HS_GLSLANG_DIR "%s")\n'
                 'set(HS_HOT_ORDER "%s")\n' % (_fwd(REPO), _fwd(ps5dir), _fwd(os.path.join(ps5dir, "port")),
@@ -178,12 +178,13 @@ Leave at least 4 GB free on the drive besides this folder: at the first start th
 """ % (TITLE_ID, TITLE_ID)
 
 
-def env_text(vd):
-    """The proven settings the PS5 version ships with (hs-env.txt)."""
+def env_text(vd, repo=REPO):
+    """The proven settings the PS5 version ships with (hs-env.txt), from the port's tree (an edition's mirror
+    holds the base edition's file with its addresses translated)."""
     name = vd["ps5"].get("env")
     if not name:
         return ENV_TEMPLATE
-    with open(os.path.join(REPO, "builder", "data", name), encoding="utf-8") as f:
+    with open(os.path.join(repo, "builder", "data", name), encoding="utf-8") as f:
         return f.read()
 
 
