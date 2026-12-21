@@ -260,3 +260,15 @@ MIT, see [LICENSE](LICENSE). Third-party parts keep their own licences: ps3recom
 the ATRAC3 decoders from PPSSPP/ffmpeg (LGPL-2.1+, in `ps3recomp/third_party/at3_standalone`),
 SMAA (MIT). The program the builder makes is for your own use: it contains code translated from
 your copy of the game and must not be shared.
+
+## A footnote from history
+
+On the US and European discs (version 1.00), one of the game's Havok physics workers on the PS3's SPUs can go
+to sleep for good. When its memory runs out it asks for more only once, and if another worker takes the
+refill first, it never asks again; the game then waits for it forever. That is a freeze after thrown props,
+XP jars or a chapter's end screen (we met it in RPCS3 and in early PS5 builds). We found it while porting
+and fixed it in the recompilation: the worker asks again every time it wakes to an empty slot.
+
+Later, while carrying the port to the Asian edition (BCAS20016), we found that its physics program, a later
+build of the game, already does exactly that at the same spot: the original team found and fixed the same
+bug themselves. Support for the Asian edition is in progress and not released yet.
