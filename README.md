@@ -272,3 +272,9 @@ and fixed it in the recompilation: the worker asks again every time it wakes to 
 Later, while carrying the port to the Asian edition (BCAS20016), we found that its physics program, a later
 build of the game, already does exactly that at the same spot: the original team found and fixed the same
 bug themselves. Support for the Asian edition is in progress and not released yet.
+
+We had reported the freeze to the RPCS3 emulator project in December 2026
+([issue 20194](https://github.com/RPCS3/rpcs3/issues/20194)). It was closed as not planned, because the fix we
+offered changed the game's code rather than the emulator. The Asian edition settles where the bug lives: in the
+game's own code, which its developers changed in a later build. How often it shows depends on timing, which is
+why some setups hit it far more than others.
