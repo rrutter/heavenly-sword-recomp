@@ -52,6 +52,9 @@ On Windows (Ryzen 9 9950X, RTX 5090) the game holds a steady 60, the most it is 
 With that limit lifted for a test, and **without frame generation**, the same PC averaged about
 120 FPS in the 1-1 and 2-2 fights (Russ's recorded play, replayed), with stretches of 130 to 145.
 
+Chasing a bigger number? See [Meme mode](#meme-mode): the counter reads about 3,150 FPS on that PC
+in chapter 2-2. The game itself still runs at 60 to 70; the rest are blended frames, for fun.
+
 ## Testing
 
 - **Finished once, on the PS5**: the final boss fell on 13 December 2026, in a game played from
