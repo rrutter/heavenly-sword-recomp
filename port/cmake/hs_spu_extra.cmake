@@ -534,6 +534,15 @@ if(_hs_extra_srcs)
         endforeach()
         message(STATUS "anim job: exact SPU floats throughout (reference build)")
     endif()
+    # The anim job's native tree on Linux clang: no SLP vectorizer. Clang 20 spends ~27 min (an hour or
+    # more on a slower PC, GitHub issue 1 "hangs at 98.9%") in that pass on this one file; without it the
+    # file builds in ~14 s (LLVM 22 clang-cl on Windows: 93 s with it). Same results: the pass only packs
+    # scalar operations into vector ones, and the tree is off by default on the PC (HS_ANIM_NATIVE=0).
+    # Windows (MSVC/clang-cl, llvm-mingw) and the PS5 (FreeBSD toolchain, flown code) keep their flags.
+    if(_hs_anim_native AND NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        set_property(SOURCE "${_hs_anim_dir}/nt_tree.c" APPEND PROPERTY COMPILE_OPTIONS "-fno-slp-vectorize")
+        message(STATUS "anim native tree: built without the SLP vectorizer (Clang ${CMAKE_C_COMPILER_VERSION} compile time)")
+    endif()
     # HS_HAIR_FLOATS_EXACT: the hair and chain job (hair_spu_ps3.mod, ff97d32a8bf5_e48E0) without
     # SPU_FAST_FLOAT_ONLY, so with SPU_FAST_FLOAT=0 (the default) every float operation of the job
     # is the exact SPU one. Why: in "To Kill a Fox" (chapter 4) the job works with not-a-number
