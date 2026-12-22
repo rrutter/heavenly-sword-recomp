@@ -42,6 +42,17 @@
       "version_data": "BCAS20016-1.00.json"
     },
     {
+      "id": "BCJS30016-1.00",
+      "label": "Heavenly Sword, Japanese edition, version 1.00",
+      "status": "supported",
+      "title_id": "BCJS30016",
+      "eboot_bin": {"size": 18433256, "sha256": "82ee048f19cfa46950acdf11b49df32445e4d8df7322d9c059f47c7599c3e149"},
+      "eboot_elf": {"size": 18430824, "sha256": "d761897ddae8a43ecf11758149607011fe5bcd7985e9d101b6506b5b9979dc68"},
+      "param_sfo": {"CATEGORY": "DG", "VERSION": "01.00"},
+      "files": "files_BCJS30016_1.00.txt",
+      "version_data": "BCJS30016-1.00.json"
+    },
+    {
       "id": "BCUS98132-1.10",
       "label": "Heavenly Sword, US update 1.10",
       "status": "never_supported",

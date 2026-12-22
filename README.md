@@ -1,7 +1,8 @@
 # hs-recomp
 
-A native port of the PlayStation 3 game *Heavenly Sword* (US disc BCUS98132, European disc BCES00078 or
-Asian disc BCAS20016, version 1.00) to Windows, Linux and a jailbroken PS5, made by static recompilation.
+A native port of the PlayStation 3 game *Heavenly Sword* (US disc BCUS98132, European disc BCES00078,
+Asian disc BCAS20016 or Japanese disc BCJS30016, version 1.00) to Windows, Linux and a jailbroken PS5, made by
+static recompilation.
 
 > **This repository contains no game code, game data, firmware or keys.** You need your own
 > copy of the game. The build turns your copy into a native program on your own machine, and
@@ -87,14 +88,14 @@ Known: the heaviest fights on the PS5 still drop below 30, and short sound dropo
 
 ## What you need
 
-- **Your own copy of the game**: the US disc BCUS98132, the European disc BCES00078 or the Asian disc
-  BCAS20016, version 1.00 (the European game has a choice of 11 languages, the Asian one English, Korean and
-  Traditional or Simplified Chinese), as a folder (PS3_GAME inside), a
+- **Your own copy of the game**: the US disc BCUS98132, the European disc BCES00078, the Asian disc
+  BCAS20016 or the Japanese disc BCJS30016, version 1.00 (the European game has a choice of 11 languages, the
+  Asian one English, Korean and Traditional or Simplified Chinese, the Japanese one English or Japanese, with
+  Japanese voices and Japanese cutscenes), as a folder (PS3_GAME inside), a
   decrypted .iso, or an encrypted .iso with its `.dkey` file next to it (same name). The builder
   checks it against known copies (hashes only) and stops on any other version or a modified copy.
   **Version 1.10 (the update) is not supported and won't be.** A copy with the 1.10 update's
-  EBOOT is refused: copy the disc again, without the update. The Japanese disc will come
-  later.
+  EBOOT is refused: copy the disc again, without the update.
 - **A 64-bit PC**: Windows 10 or 11, or Linux on x86-64, about 30 GB free, 8 GB of memory or
   more, and a graphics card with Vulkan and 2 GB of graphics memory (the game uses about 0.7 GB;
   an RTX 5090 runs it at about 13% load). The processor does most of the work.
@@ -223,7 +224,7 @@ builder (`tools/ps5-kit`: the PS5 payload SDK, PS5 Vulkan/RADV and the title tem
 its source and licence in `SOURCES.txt`). On Windows the PS5 compiler (LLVM 20) comes with it
 too; on Linux install LLVM 20 (`sudo apt install clang-20 lld-20 llvm-20` on Debian and Ubuntu).
 The PS5 build takes much longer than the PC one, about 1.5 hours on a recent 8-core PC.
-The US, European and Asian versions use the same title folder, so a drive holds one of them at a time.
+All four editions use the same title folder, so a drive holds one of them at a time.
 
 If the PS5 says **CE-105773-3** when you start the game, the jailbreak was most likely lost when
 the PS5 went into rest mode: restart the PS5 fully and run the jailbreak again.
@@ -272,7 +273,8 @@ and fixed it in the recompilation: the worker asks again every time it wakes to 
 
 Later, while carrying the port to the Asian edition (BCAS20016), we found that its physics program, a later
 build of the game, already does exactly that at the same spot: the original team found and fixed the same
-bug themselves. The Asian edition is supported from builder 0.1.9 on.
+bug themselves. The Japanese edition (BCJS30016) is that same later build. The Asian and Japanese editions are
+supported from builder 0.1.9 and 0.1.10 on.
 
 We had reported the freeze to the RPCS3 emulator project in December 2026
 ([issue 20194](https://github.com/RPCS3/rpcs3/issues/20194)). It was closed as not planned, because the fix we
