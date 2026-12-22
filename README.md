@@ -95,7 +95,8 @@ Known: the heaviest fights on the PS5 still drop below 30, and short sound dropo
   decrypted .iso, or an encrypted .iso with its `.dkey` file next to it (same name). The builder
   checks it against known copies (hashes only) and stops on any other version or a modified copy.
   **Version 1.10 (the update) is not supported and won't be.** A copy with the 1.10 update's
-  EBOOT is refused: copy the disc again, without the update.
+  EBOOT is refused: copy the disc again, without the update. The Korean disc (BCKS10010) will be supported
+  once we have a copy to test with.
 - **A 64-bit PC**: Windows 10 or 11, or Linux on x86-64, about 30 GB free, 8 GB of memory or
   more, and a graphics card with Vulkan and 2 GB of graphics memory (the game uses about 0.7 GB;
   an RTX 5090 runs it at about 13% load). The processor does most of the work.
