@@ -36,14 +36,14 @@ Frames per second in play, the PS5 and Windows versions against the game on a re
 | **PS5** | | | | |
 | Prologue, army battle | 32.0 | 31.8 | 21.0 | 21.0 |
 | 1-3 Dawn Siege | 31.1 | 28.7 | 20.7 | 19.9 |
-| 1-4 The Escape | about 50 | 38.1 | 24 to 29 in the fights | - |
+| 1-4 The Escape | about 50 | 38.1 | 28.8 | 24.3 |
 | 2-2, the big fight | 42.8 | 37.6 | 26.2 | 24.2 |
 | 2-4 Flying Fox | 36.4 | 28.6 | - | - |
 | 2-10 Shen's escape | 39.0 | 33.5 | 26.8 | 24.2 |
 | 5-1 Bohan's Army, cannon battle | 27.5 | 24.0 | 19.3 | 16.8 |
-| Final boss, first part | 31.7 | 28.3 | - | - |
-| Final boss, middle part | 60 | 59.8 | - | - |
-| Final boss, last part | 29.6 | 26.7 | - | - |
+| Final boss, first part | 31.2 | 28.3 | 25.8 | 21.8 |
+| Final boss, middle part | 60 | 59.8 | 24.2 | 20.3 |
+| Final boss, last part | 29.6 | 26.7 | 24.9 | 21.5 |
 | **Windows PC** (Ryzen 9 9950X, RTX 5090) | | | | |
 | Prologue, army battle | 58.7 | 58.6 | 21.0 | 21.0 |
 
