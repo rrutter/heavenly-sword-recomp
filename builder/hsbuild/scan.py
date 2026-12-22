@@ -87,10 +87,13 @@ def scan(path, hash_eboot=True):
             ok_titles.append(c["title_id"])
     if title not in ok_titles:
         names = [kc["title_ids"][t] for t in ok_titles]
+        ids = [t[:4] + "-" + t[4:] for t in ok_titles]
+
+        def said(xs, word):
+            return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " " + word + " " + xs[-1]
         return Verdict("region", False, "This is the %s edition. Only the %s edition%s work%s for now." % (
-                           region, " and ".join(names), "s" if len(names) > 1 else "", "" if len(names) > 1 else "s"),
-                       "Look for %s on the spine of the case." % " or ".join(t[:4] + "-" + t[4:] for t in ok_titles),
-                       **info)
+                           region, said(names, "and"), "s" if len(names) > 1 else "", "" if len(names) > 1 else "s"),
+                       "Look for %s on the spine of the case." % said(ids, "or"), **info)
     if params.get("CATEGORY") == "GD" or params.get("APP_VER"):
         return Verdict("update", False, "These files are the 1.10 update, not the disc. Only the disc's own version 1.00 works.",
                        "Use your disc, or a copy made from the disc rather than from the PS3's hard drive.", **info)

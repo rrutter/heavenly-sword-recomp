@@ -170,7 +170,10 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
     # patches): the Havok collide task's lost-wakeup fix (the PS5/RPCS3
     # freeze after thrown props, XP jars, chapter-end stats) -- see
     # scripts/spu_memserv_fix.py. Switch off at run time with HS_MEMSERV_FIX=0.
+    # Only the US/European collide program (spu_71a901c9) has the bug: the Asian edition's rebuilt one
+    # (spu_35282dbe) already asks again every time it wakes to an empty slot (the game's own fix).
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(_memserv_done OFF)
     foreach(src IN LISTS SPU_GENERATED_SOURCES)
         if(src MATCHES "/spu_71a901c9[0-9a-f]*/spu_recomp\\.c$")
             execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_memserv_fix.py" "${src}"
@@ -180,8 +183,12 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
             endif()
             string(STRIP "${mout}" mout)
             message(STATUS "HS_MEMSERV_FIX: ${mout}")
+            set(_memserv_done ON)
         endif()
     endforeach()
+    if(NOT _memserv_done)
+        message(STATUS "HS_MEMSERV_FIX: not applied: no spu_71a901c9 collide program (the Asian edition's own code already re-asks)")
+    endif()
     # HS_SPU_PROMOTE_TASKS: register promotion (scripts/spu_promote_regs.py --all)
     # for the generated SPURS task images too, as promote_hot_jobs.sh does for
     # the job modules. Generation reruns at configure time, so it is applied

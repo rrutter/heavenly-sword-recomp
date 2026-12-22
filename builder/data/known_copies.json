@@ -31,6 +31,17 @@
       "version_data": "BCES00078-1.00.json"
     },
     {
+      "id": "BCAS20016-1.00",
+      "label": "Heavenly Sword, Asian edition, version 1.00",
+      "status": "supported",
+      "title_id": "BCAS20016",
+      "eboot_bin": {"size": 18393288, "sha256": "f6c05083f8636e309ad53eba9dc60d2e50c81ad545b159987d682bba76ca3ba2"},
+      "eboot_elf": {"size": 18390856, "sha256": "58f92d0aaf11d2ac7a75036e04ea134a8a8d55bf9303f2d9fcb38762f65ce455"},
+      "param_sfo": {"CATEGORY": "DG", "VERSION": "01.00"},
+      "files": "files_BCAS20016_1.00.txt",
+      "version_data": "BCAS20016-1.00.json"
+    },
+    {
       "id": "BCUS98132-1.10",
       "label": "Heavenly Sword, US update 1.10",
       "status": "never_supported",

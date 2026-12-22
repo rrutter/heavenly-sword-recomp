@@ -2,7 +2,7 @@
 """Carry the port from one game version (the base, US 1.00) to another edition of the same build.
 
     version_port.py map    BASE.elf BASE.functions.json NEW.elf NEW.functions.json OUT_map.json
-    version_port.py mirror MAP.json OUT_DIR [--report FILE]
+    version_port.py mirror MAP.json OUT_DIR [--report FILE] [--check BASE.elf NEW.elf]
     version_port.py json   MAP.json BASE_version.json NEW_version_name.json
     version_port.py pack   MAP.json OUT_map.json      the same answers in a small file (the builder's copy)
 
@@ -31,11 +31,19 @@ class Elf:
         self.sha = hashlib.sha256(self.d).hexdigest()
         ph = struct.unpack_from(">Q", self.d, 0x20)[0]
         n = struct.unpack_from(">H", self.d, 0x38)[0]
-        self.segs = []
+        self.segs, self.msegs = [], []
         for i in range(n):
-            t, _fl, off, va, _pa, fs, _ms, _al = struct.unpack_from(">IIQQQQQQ", self.d, ph + i * 56)
+            t, _fl, off, va, _pa, fs, ms, _al = struct.unpack_from(">IIQQQQQQ", self.d, ph + i * 56)
             if t == 1 and fs:
                 self.segs.append((va, off, fs))
+                self.msegs.append((va, fs, ms))       # file part [va, va+fs), uninitialised up to va+ms
+
+    def in_data(self, a):
+        """'file' / 'bss' for an address in a data segment (0xE80000 up), else None."""
+        for v, f, m in self.msegs:
+            if v >= 0xE80000 and v <= a < v + m:
+                return "file" if a < v + f else "bss"
+        return None
 
     def read(self, va, n):
         for v, o, f in self.segs:
@@ -91,6 +99,271 @@ def diff_kinds(a, b):
 
 def funcs(p):
     return sorted((int(f["start"], 16), int(f["end"], 16)) for f in json.load(open(p)))
+
+
+def funcinfo(p):
+    """start -> (toc, opd) from ppu_loader's function list (0 where absent)."""
+    return {int(f["start"], 16): (int(f.get("toc", "0"), 16), int(f.get("opd", "0"), 16)) for f in json.load(open(p))}
+
+
+def is_ptr(w):
+    return 0x10000 <= w < 0xF60000 or 0x10000000 <= w < 0x10400000
+
+
+def mblock(b):
+    """A data block with its pointer-looking words masked (they move with the code and data)."""
+    return tuple(0 if is_ptr(w) else w for w in words(b))
+
+
+def distinct(mb):
+    """A block that says where it is: two or more different non-zero words after masking."""
+    nz = [w for w in mb if w]
+    return len(nz) >= 2 and len(set(mb)) >= 2
+
+
+D_BASE = {14, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 58, 62}
+
+
+def code_anchors(A, B, U, pairs, fa, fb):
+    """(base address, new address) of every data address two paired functions build the same way: lis/addis
+    + D-form, or r2 (TOC) + D-form, word by word (paired bodies are equal once immediates are masked)."""
+    out = []
+    for s0, e0 in U:
+        if s0 not in pairs:
+            continue
+        s1 = pairs[s0]
+        ta, tb = fa.get(s0, (0, 0))[0], fb.get(s1, (0, 0))[0]
+        wa, wb = words(A.read(s0, e0 - s0)), words(B.read(s1, e0 - s0))
+        ha, hb = {}, {}
+        for x, y in zip(wa, wb):
+            op = x >> 26
+            if op != y >> 26:
+                ha.clear()
+                hb.clear()
+                continue
+            if op == 15:                                  # addis rD, rA, imm
+                d, ra = (x >> 21) & 31, (x >> 16) & 31
+                ix, iy = (x & 0xFFFF) << 16, (y & 0xFFFF) << 16
+                if ra == 0:
+                    ha[d], hb[d] = ix, iy
+                elif ra == 2 and ta and tb:
+                    ha[d], hb[d] = (ta + ix) & 0xFFFFFFFF, (tb + iy) & 0xFFFFFFFF
+                else:
+                    ha.pop(d, None)
+                    hb.pop(d, None)
+                continue
+            if op not in D_BASE and op != 24:
+                continue
+            if op == 24:                                   # ori rA, rS, uimm (lis + ori)
+                ra = (x >> 21) & 31
+                if ra not in ha:
+                    continue
+                va, vb = ha[ra] | (x & 0xFFFF), hb[ra] | (y & 0xFFFF)
+            else:
+                ra = (x >> 16) & 31
+                ox, oy = x & 0xFFFF, y & 0xFFFF
+                if op in (58, 62):
+                    ox, oy = ox & ~3, oy & ~3
+                ox, oy = ox - ((ox & 0x8000) << 1), oy - ((oy & 0x8000) << 1)
+                if ra == 2 and ta and tb:
+                    va, vb = (ta + ox) & 0xFFFFFFFF, (tb + oy) & 0xFFFFFFFF
+                elif ra in ha and ra != 0:
+                    va, vb = (ha[ra] + ox) & 0xFFFFFFFF, (hb[ra] + oy) & 0xFFFFFFFF
+                else:
+                    continue
+            if A.in_data(va) and B.in_data(vb):
+                out.append((va, vb))
+    return out
+
+
+def vote(pairs_):
+    """One target per base address: the one most of its anchors give, if more than half of them agree.
+    Returns (sorted [(base, new)], {base: (votes for it, all votes)})."""
+    from collections import Counter
+    by = {}
+    for a, b in pairs_:
+        by.setdefault(a, Counter())[b] += 1
+    out, votes = [], {}
+    for a, c in by.items():
+        b, n = c.most_common(1)[0]
+        tot = sum(c.values())
+        if n * 2 > tot:
+            out.append((a, b))
+            votes[a] = (n, tot)
+    out.sort()
+    return out, votes
+
+
+def align_data(A, B, anchors, ptr=None):
+    """[start, end, delta] ranges of the base edition's data that the new edition holds at start+delta.
+    File-backed data: 16-byte blocks compared with pointer-looking words masked; a block is tried at the
+    last good distance first, then at the distances of the nearest anchors. A block that says where it is
+    (distinct) sets the distance; blank or repeating blocks only join a range when the good blocks on both
+    sides agree. Uninitialised data (no bytes to compare): between two anchors that agree.
+    ptr(p): where the new edition's copy of base pointer p must point (a code address in a paired function, a
+    paired function descriptor), or None when unknown; a block whose pointers all land there says where it is.
+    Returns (ranges, stats)."""
+    import bisect
+
+    def cmp(a, d):
+        """None when the block at a does not match the new edition at a+d, else the number of pointers checked."""
+        bb = B.read(a + d, 16)
+        if len(bb) != 16:
+            return None
+        n = 0
+        for x, y in zip(words(A.read(a, 16)), words(bb)):
+            if is_ptr(x):
+                t = ptr(x) if ptr else None
+                if t is not None:
+                    if y != t:
+                        return None
+                    n += 1
+                elif not is_ptr(y):
+                    return None
+            elif x != y:
+                return None
+        return n
+    anchors, votes = vote(anchors)
+    keys = [a for a, _ in anchors]
+    dl = [b - a for a, b in anchors]
+    ranges, st = [], {"blocks": 0, "strong": 0, "joined": 0, "holes": 0}
+    for va, fs, ms in A.msegs:
+        if va < 0xE80000:
+            continue
+        res = []                                          # per block: (delta or None, strong)
+        prev = None
+        for off in range(0, fs - fs % 16, 16):
+            a = va + off
+            ma = mblock(A.read(a, 16))
+            cands = [] if prev is None else [prev]
+            i = bisect.bisect_left(keys, a)
+            for j in sorted(range(max(0, i - 4), min(len(keys), i + 4)), key=lambda j: abs(keys[j] - a)):
+                if dl[j] not in cands:
+                    cands.append(dl[j])
+            if 0 not in cands:
+                cands.append(0)
+            strong, hit = distinct(ma), None
+            for d in cands:
+                c = cmp(a, d)
+                if c is not None:
+                    hit = d
+                    strong = strong or c > 0
+                    break
+            res.append((hit, strong and hit is not None))
+            if strong and hit is not None:
+                prev = hit
+        st["blocks"] += len(res)
+        n = len(res)
+        nxt = [None] * n                                  # the next good block's distance
+        last = None
+        for k in range(n - 1, -1, -1):
+            nxt[k] = last
+            if res[k][1]:
+                last = res[k][0]
+        before, cur = None, None
+        for k in range(n):
+            hit, strong = res[k]
+            a = va + k * 16
+            if strong:
+                d = before = hit
+                st["strong"] += 1
+            else:
+                if before is not None and nxt[k] == before and cmp(a, before) is not None:
+                    d = before
+                    st["joined"] += 1
+                else:
+                    d = None
+                    st["holes"] += 1
+            if d is not None and cur and cur[1] == a and cur[2] == d:
+                cur[1] = a + 16
+            elif d is not None:
+                cur = [a, a + 16, d]
+                ranges.append(cur)
+            else:
+                cur = None
+    # pointers held in the data that matched: a pointer into data on each side pairs up (globals reached only
+    # through a pointer, e.g. in a TOC, get their anchors here)
+    more = []
+    for a0, a1, d in ranges:
+        for k, (x, y) in enumerate(zip(words(A.read(a0, a1 - a0)), words(B.read(a0 + d, a1 - a0)))):
+            if is_ptr(x) and is_ptr(y) and A.in_data(x) and B.in_data(y):
+                more.append((x, y))
+    st["pointer anchors"] = len(set(more))
+    st["pointer pairs"] = more
+    allanc, votes = vote(list(anchors) + more)
+    for va, fs, ms in A.msegs:
+        if va < 0xE80000:
+            continue
+        # uninitialised part: anchors that agree with their neighbour bound a range
+        bss = [(a, b - a) for a, b in allanc if va + fs <= a < va + ms]
+        bss_r = []
+        for (a1, d1), (a2, d2) in zip(bss, bss[1:]):
+            if d1 == d2:
+                if bss_r and bss_r[-1][1] >= a1 and bss_r[-1][2] == d1:
+                    bss_r[-1][1] = max(bss_r[-1][1], a2 + 4)
+                else:
+                    bss_r.append([a1, a2 + 4, d1])
+        for a1, d1 in bss:                # an anchor alone: its own word, only on a clear vote (3 or more, 3/4 agree)
+            n, tot = votes[a1]
+            if n >= 3 and n * 4 >= tot * 3 and not any(r[0] <= a1 < r[1] for r in bss_r):
+                bss_r.append([a1, a1 + 4, d1])
+        ranges += bss_r
+    ranges.sort()
+    return ranges, st
+
+
+def spu_objects(A, B):
+    """SPU job modules and SPU ELF images in both EBOOTs: (names {base name: new name} for modules that
+    changed but pair up, points [(base EA, new EA)] for every paired object)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ps3recomp", "tools"))
+    import lift_jobmods as lj
+
+    def mods(e):
+        out = []
+        for ea, raw in lj.find_engine_modules(e.d):
+            eo = struct.unpack_from(">I", raw, 0x10)[0]
+            out.append((ea, "%s_e%04X" % (hashlib.sha1(raw).hexdigest()[:12], eo), raw))
+        return out
+
+    def elfs(e):
+        out = []
+        for m in re.finditer(b"\x7fELF\x01\x02\x01", e.d):
+            o = m.start()
+            if e.d[o + 18:o + 20] != b"\x00\x17":
+                continue
+            phoff, shoff = struct.unpack_from(">II", e.d, o + 0x1C)
+            phnum, shentsize, shnum = struct.unpack_from(">HHH", e.d, o + 0x2C)
+            end = shoff + shnum * shentsize
+            for i in range(phnum):
+                _t, off, _v, _p, fsz = struct.unpack_from(">IIIII", e.d, o + phoff + i * 32)
+                end = max(end, off + fsz)
+            ea = next((v + o - fo for v, fo, f in e.segs if fo <= o < fo + f), None)
+            out.append((ea, "spu_" + hashlib.sha256(e.d[o:o + end]).hexdigest()[:8], e.d[o:o + end]))
+        return out
+    names, points = {}, []
+    for kind, la, lb in (("module", mods(A), mods(B)), ("SPU program", elfs(A), elfs(B))):
+        bn = {n: ea for ea, n, _ in lb}
+        an = {n for _, n, _ in la}
+        left_b = [x for x in lb if x[1] not in an]
+        for ea, n, raw in la:
+            if n in bn:
+                points.append((ea, bn[n]))
+                continue
+            c = [x for x in left_b if abs(len(x[2]) - len(raw)) < 1024]
+            if len(c) != 1:
+                print("  %s %s: no single twin in the new edition" % (kind, n))
+                continue
+            r = difflib.SequenceMatcher(None, words(raw), words(c[0][2]), autojunk=False).ratio()
+            if r < 0.9:
+                print("  %s %s: twin %s only %.3f the same: not paired" % (kind, n, c[0][1], r))
+                continue
+            points.append((ea, c[0][0]))
+            if kind == "module":
+                names[n] = c[0][1]
+            print("  %s %s -> %s changed (%.3f of its words the same); %s" % (
+                kind, n, c[0][1], r, "its name follows" if kind == "module" else
+                "its name does NOT follow (its local-store addresses differ)"))
+    return names, points
 
 
 def cmd_map(base_elf, base_f, new_elf, new_f, out):
@@ -169,6 +442,73 @@ def cmd_map(base_elf, base_f, new_elf, new_f, out):
                 stub.setdefault("%08X" % a2, {}).setdefault("%08X" % b2, 0)
                 stub["%08X" % a2]["%08X" % b2] += 1
     stub_map = {k: max(v, key=v.get) for k, v in stub.items() if len(v) == 1}
+    # TOCs again, from the function list's own toc fields (paired functions): pairs TOCs that moved by kilobytes
+    fa, fb = funcinfo(base_f), funcinfo(new_f)
+    tv = {}
+    for s0, e0 in U:
+        if s0 in pairs and fa.get(s0, (0, 0))[0] and fb.get(pairs[s0], (0, 0))[0]:
+            t1, t2 = fa[s0][0], fb[pairs[s0]][0]
+            tv.setdefault(t1, {}).setdefault(t2, 0)
+            tv[t1][t2] += 1
+    tocs2 = {"%08X" % k: "%08X" % max(v, key=v.get) for k, v in tv.items() if sum(v.values()) > 50}
+    for k, v in tocs.items():
+        if tocs2.get(k) != v:
+            print("TOC pairs disagree at %s: OPD vote %s, function list %s" % (k, v, tocs2.get(k)))
+    tocs = tocs2
+    # TOC-switch stub distances from the TOC pairs (every pair of TOCs), checked against the word pairing above
+    tl = sorted((int(k, 16), int(v, 16)) for k, v in tocs.items())
+    stub2 = {}
+    for t1, n1 in tl:
+        for t2, n2 in tl:
+            if t1 != t2:
+                stub2["%08X" % ((t2 - t1) & 0xFFFFFFFF)] = "%08X" % ((n2 - n1) & 0xFFFFFFFF)
+    for k, v in stub_map.items():
+        if k in stub2 and stub2[k] != v:
+            print("TOC stub distance %s: word pairing says %s, the TOC pairs say %s (TOC pairs kept)" % (k, v, stub2[k]))
+    stub_map = stub2
+    # the TOC each base function runs with (runs of consecutive functions): TOC-relative offsets in lifted lines
+    toc_ranges = []
+    for s0, e0 in U:
+        t = fa.get(s0, (0, 0))[0]
+        if toc_ranges and toc_ranges[-1][2] == t and toc_ranges[-1][1] == s0:
+            toc_ranges[-1][1] = e0
+        else:
+            toc_ranges.append([s0, e0, t])
+    # data: anchors (paired OPDs, TOCs, paired SPU objects, data addresses paired code builds), then the aligner
+    print("SPU objects:")
+    names, points = spu_objects(A, B)
+    anchors = [(fa[s0][1], fb[pairs[s0]][1]) for s0, _ in U
+               if s0 in pairs and fa.get(s0, (0, 0))[1] and fb.get(pairs[s0], (0, 0))[1]]
+    anchors += [(int(k, 16), int(v, 16)) for k, v in tocs.items()]
+    anchors += points
+    anchors += code_anchors(A, B, U, pairs, fa, fb)
+    anchors = [(a, b) for a, b in anchors if A.in_data(a) and B.in_data(b)]
+    import bisect
+    ustarts = [s0 for s0, _ in U]
+    opdmap = {fa[s0][1]: fb[pairs[s0]][1] for s0, _ in U
+              if s0 in pairs and fa.get(s0, (0, 0))[1] and fb.get(pairs[s0], (0, 0))[1]}
+
+    def ptr_tr(q):
+        if TEXT[0] <= q < TEXT[1]:
+            i = bisect.bisect_right(ustarts, q) - 1
+            if i >= 0 and U[i][0] <= q < U[i][1] and U[i][0] in pairs:
+                return pairs[U[i][0]] + q - U[i][0]
+            return None
+        return opdmap.get(q)
+    ranges, ast = align_data(A, B, anchors, ptr_tr)
+    # second pass: pointers found in the data that matched anchor the data they point to (vtables, tables)
+    anchors = anchors + ast["pointer pairs"]
+    ranges, ast = align_data(A, B, anchors, ptr_tr)
+    import bisect
+    rs = [r[0] for r in ranges]
+    disagree = 0
+    for a, b in set(anchors):
+        i = bisect.bisect_right(rs, a) - 1
+        if i >= 0 and ranges[i][0] <= a < ranges[i][1] and a + ranges[i][2] != b:
+            disagree += 1
+    print("data: %d anchors (+%d pointers), %d blocks (%d set the distance, %d joined, %d holes), %d ranges, "
+          "%d anchors disagree" % (len(set(anchors)), ast["pointer anchors"], ast["blocks"], ast["strong"],
+                                   ast["joined"], ast["holes"], len(ranges), disagree))
     # call targets: the linker's TOC-switch stubs (/*tocstub:func_X*/) sit between functions and
     # are reordered between editions, so pair them (and any target the function list misplaces)
     # by the bl instructions that reach them, word by word in paired functions
@@ -201,7 +541,11 @@ def cmd_map(base_elf, base_f, new_elf, new_f, out):
                "pairs": {"%08X" % k: "%08X" % v for k, v in sorted(pairs.items())},
                "changed": changed,
                "similar": {"%08X" % k: "%08X" % v for k, v in sorted(similar.items()) if "%08X" % k in changed}, "data_shifts": [["%08X" % a, d] for a, d in shifts],
-               "tocs": tocs, "toc_stubs": stub_map, "call_targets": stubs, "high_segments": same_hi}, open(out, "w"), indent=0)
+               "tocs": tocs, "toc_stubs": stub_map, "call_targets": stubs, "high_segments": same_hi,
+               "data_ranges": [["%08X" % a, "%X" % (b - a), d] for a, b, d in ranges],
+               "points": {"%08X" % a: "%08X" % b for a, b in sorted(set(points))},
+               "names": names,
+               "toc_ranges": [["%08X" % a, "%X" % (b - a), "%08X" % t] for a, b, t in toc_ranges]}, open(out, "w"), indent=0)
     print("functions: base %d, new %d, paired %d, changed %d (%s)" % (
         len(U), len(E), len(pairs), len(changed), " ".join(changed[:12])))
     print("data shifts:", " ".join("%08X%+d" % (a, d) for a, d in shifts))
@@ -222,8 +566,22 @@ class Map:
         self.starts = [s for s, _ in self.fb]
         self.shifts = [(int(a, 16), d) for a, d in m["data_shifts"]]
         self.calls = {int(k, 16): int(v, 16) for k, v in m.get("call_targets", {}).items()}
+        self.points = {int(k, 16): int(v, 16) for k, v in m.get("points", {}).items()}
+        self.names = m.get("names", {})
+        self.ranges = sorted((int(a, 16), int(a, 16) + int(n, 16), d) for a, n, d in m.get("data_ranges", []))
+        self.rstarts = [r[0] for r in self.ranges]
+        self.toc_ranges = sorted((int(a, 16), int(a, 16) + int(n, 16), int(t, 16)) for a, n, t in m.get("toc_ranges", []))
+        self.tocs = {int(k, 16): int(v, 16) for k, v in m.get("tocs", {}).items()}
         self.A = Elf(base_elf) if base_elf else None
         self.B = Elf(new_elf) if new_elf else None
+
+    def toc_of(self, f):
+        """The TOC base function f runs with, or None."""
+        import bisect
+        i = bisect.bisect_right([r[0] for r in self.toc_ranges], f) - 1
+        if i >= 0 and self.toc_ranges[i][0] <= f < self.toc_ranges[i][1] and self.toc_ranges[i][2]:
+            return self.toc_ranges[i][2]
+        return None
 
     def func_of(self, v):
         import bisect
@@ -236,6 +594,8 @@ class Map:
         """(new value, note) or raises ValueError."""
         if v in self.calls:
             return self.calls[v], "code (call target)"
+        if v in self.points:
+            return self.points[v], "object"
         if TEXT[0] <= v < TEXT[1]:
             f = self.func_of(v)
             if not f:
@@ -245,6 +605,18 @@ class Map:
             if f[0] not in self.pairs:
                 raise ValueError("%08X is in func_%08X, which changed in this edition" % (v, f[0]))
             return self.pairs[f[0]] + (v - f[0]), "code"
+        if self.ranges and v >= 0xE80000:
+            import bisect
+            i = bisect.bisect_right(self.rstarts, v) - 1
+            if i < 0 or not self.ranges[i][0] <= v < self.ranges[i][1]:
+                raise ValueError("%08X: data the map could not place in this edition" % v)
+            d = self.ranges[i][2]
+            if self.A and self.B and self.A.in_data(v) == "file":      # the bytes there must agree
+                a0 = v & ~3
+                wa, wb = self.A.read(a0 - 8, 24), self.B.read(a0 - 8 + d, 24)
+                if len(wa) != 24 or mblock(wa) != mblock(wb):
+                    raise ValueError("%08X -> %08X: the bytes around it differ" % (v, v + d))
+            return v + d, "data%+d" % d
         if 0xE80000 <= v < 0x10000000:
             d = None
             for a, dd in self.shifts:
@@ -257,8 +629,9 @@ class Map:
 
 
 # Tokens that look like base addresses but are not (constants kept as they are).
-NOT_ADDRESSES = {0x00010000, 0x00010203, 0x00800000, 0x007FFFFF}
-TOKEN = re.compile(r"\b0x00([0-9A-Fa-f]{6})([uU]?)\b|(func|loc)_00([0-9A-F]{6})")
+NOT_ADDRESSES = {0x00010000, 0x00010203, 0x00800000, 0x007FFFFF, 0x00100000,
+                 0x10000000, 0x10010000, 0x10111213, 0x103D0000}
+TOKEN = re.compile(r"\b0x00([0-9A-Fa-f]{6})([uU]?)\b|(func|loc)_00([0-9A-F]{6})|\b0x(10[0-3][0-9A-Fa-f]{5})([uU]?)\b")
 MIRROR_DIRS = {"port": {"ext", "cmake", "tests"}, "scripts": None, "ps5title": None}
 MIRROR_SKIP_PORT = re.compile(r"^(build|ab_|pf_|recompiled$|analysis$|spu_extra$)")
 TEXT_EXT = (".c", ".cpp", ".h", ".hpp", ".py", ".sh", ".cmake", ".txt", ".json", ".toml", ".cmd", ".ps1", ".md", ".inc")
@@ -282,9 +655,72 @@ def translate_stubs(s, mp, where, log):
     return STUBEXPR.sub(sub, s)
 
 
+def translate_names(s, mp, where, log):
+    """SPU job modules that changed but pair up: their names (hash_eNNNN, and the bare hash)."""
+    for old, new in mp.names.items():
+        for o, n in ((old, new), (old.split("_")[0], new.split("_")[0])):
+            pat = re.compile(r"(?<![0-9A-Fa-f])%s(?![0-9A-Fa-f])" % re.escape(o))
+            for m in pat.finditer(s):
+                log.append("%s: %s -> %s (SPU module)" % (where(m.start()), o, n))
+            s = pat.sub(n, s)
+    return s
+
+
+TOCOFF = re.compile(r"ctx->gpr\[2\] \+ (-?)0x([0-9A-Fa-f]+)\b")
+ENTRY = re.compile(r"\(0x00([0-9A-Fa-f]{6}), \[")
+
+
+def translate_tocoff(s, mp, where, log, bad):
+    """A lifted line's TOC-relative offset (ctx->gpr[2] + 0xN) inside an entry (0x00XXXXXX, [ ...: the
+    entry's function's TOC + N is a data address; placed in the new edition, less the paired TOC."""
+    if "gpr[2] + " not in s or not mp.toc_ranges:      # a map made before TOC offsets were followed: as before
+        return s
+    entries = [(m.start(), int(m.group(1), 16)) for m in ENTRY.finditer(s)]
+
+    def sub(m):
+        f = next((fn for at, fn in reversed(entries) if at < m.start()), None)
+        off = int(m.group(2), 16) * (-1 if m.group(1) else 1)
+        t = mp.toc_of(f) if f is not None else None
+        if t is None or t not in mp.tocs:
+            bad.append("%s: TOC offset %s with no function TOC known" % (where(m.start()), m.group(0)))
+            return m.group(0)
+        try:
+            na, note = mp.tr((t + off) & 0xFFFFFFFF)
+        except ValueError as e:
+            bad.append("%s: TOC offset %s: %s" % (where(m.start()), m.group(0), e))
+            return m.group(0)
+        no = na - mp.tocs[t]
+        if no == off:
+            return m.group(0)
+        if not -0x8000 <= no < 0x8000:
+            bad.append("%s: TOC offset %s -> %d does not fit" % (where(m.start()), m.group(0), no))
+            return m.group(0)
+        new = "ctx->gpr[2] + %s0x%X" % ("-" if no < 0 else "", abs(no))
+        log.append("%s: TOC offset %s -> %s (func_%08X)" % (where(m.start()), m.group(0), new, f))
+        return new
+    return TOCOFF.sub(sub, s)
+
+
 def translate_text(s, mp, where, log, bad):
+    s = translate_names(s, mp, where, log)
+    s = translate_tocoff(s, mp, where, log, bad)
     s = translate_stubs(s, mp, where, log)
     def sub(m):
+        if m.group(5) is not None:                         # 0x10xxxxxx: the high data segments
+            v = int(m.group(5), 16)
+            if v in NOT_ADDRESSES or not mp.ranges:
+                return m.group(0)
+            try:
+                nv, note = mp.tr(v)
+            except ValueError as e:
+                bad.append("%s: %s" % (where(m.start()), e))
+                return m.group(0)
+            if nv == v:
+                return m.group(0)
+            h = m.group(5)
+            nh = ("%08X" if h.upper() == h else "%08x") % nv
+            log.append("%s: 0x%s -> 0x%s (%s)" % (where(m.start()), h, nh, note))
+            return "0x" + nh + m.group(6)
         if m.group(1) is not None:
             v = int(m.group(1), 16)
             if v in NOT_ADDRESSES or not (TEXT[0] <= v < 0x10000000):
@@ -313,9 +749,9 @@ def translate_text(s, mp, where, log, bad):
     return TOKEN.sub(sub, s)
 
 
-def cmd_mirror(map_path, out, report=None, repo=None):
+def cmd_mirror(map_path, out, report=None, repo=None, check=None):
     repo = repo or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    mp = Map(map_path)
+    mp = Map(map_path, *(check or (None, None)))
     log, bad, n = [], [], 0
     for top in ("port", "scripts", "ps5title", "builder"):
         src_top = os.path.join(repo, top)
@@ -339,7 +775,18 @@ def cmd_mirror(map_path, out, report=None, repo=None):
                 def where(pos, s=s, rel=rel):
                     return "%s:%d" % (rel, s.count("\n", 0, pos) + 1)
                 mp.loose = rel.endswith("-ps5-order.txt")
-                t = translate_text(s, mp, where, log, bad)
+                if mp.loose:                                # a speed hint: a line that cannot be placed is dropped
+                    keep = []
+                    for i, ln in enumerate(s.split("\n")):
+                        b2 = []
+                        t2 = translate_text(ln, mp, lambda p, i=i, rel=rel: "%s:%d" % (rel, i + 1), log, b2)
+                        if b2:
+                            log.append("%s:%d: order hint dropped (%s)" % (rel, i + 1, b2[0].split(": ", 1)[1]))
+                        else:
+                            keep.append(t2)
+                    t = "\n".join(keep)
+                else:
+                    t = translate_text(s, mp, where, log, bad)
                 mp.loose = False
                 with open(dp, "wb") as fo:
                     fo.write(t.encode("utf-8", "surrogateescape"))
@@ -435,7 +882,8 @@ def main(a):
         return cmd_map(*a[1:])
     if a[:1] == ["mirror"] and len(a) >= 3:
         rep = a[a.index("--report") + 1] if "--report" in a else None
-        return cmd_mirror(a[1], a[2], rep)
+        chk = a[a.index("--check") + 1:a.index("--check") + 3] if "--check" in a else None
+        return cmd_mirror(a[1], a[2], rep, check=chk)
     if a[:1] == ["json"] and len(a) == 4:
         return cmd_json(*a[1:])
     if a[:1] == ["pack"] and len(a) == 3:

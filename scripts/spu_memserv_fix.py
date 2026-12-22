@@ -23,6 +23,12 @@ The call goes through hs_memserv_resend() (port/ext/hs_memserv_fix.c), so it can
 be switched off at run time (HS_MEMSERV_FIX=0) and is counted.
 
 Idempotent. Prints one status line.
+
+Asian edition (BCAS20016): its rebuilt collide program (spu_35282dbe) does not have the bug. At the same
+spot (after `shli $2,$86,2`, US 0x1A3A8 / Asia 0x1A578) it sends the request every time instead of only
+when $18 is clear, and never sets the $18 latch (US 0x1A670 `il $18,1` is gone; the program's $18
+tests/sets drop from 24 to 22, the request sender keeps its 4 callers). So the fix is not applied there
+(port/CMakeLists.txt picks spu_71a901c9 only).
 """
 import re
 import sys

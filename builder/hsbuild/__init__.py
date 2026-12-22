@@ -1,5 +1,5 @@
-"""hsbuild -- turn a player's own copy of Heavenly Sword (US disc BCUS98132 or European disc BCES00078)
-into a native build.
+"""hsbuild -- turn a player's own copy of Heavenly Sword (US disc BCUS98132, European disc BCES00078 or Asian
+disc BCAS20016) into a native build.
 
 Pipeline (each step resumable, see steps.py):
   scan     what did the player give us (disc folder, ISO, encrypted or not), and is it a copy we support
@@ -11,4 +11,4 @@ Pipeline (each step resumable, see steps.py):
 
 Nothing here holds game code, data or keys. The game only ever comes from the player's copy.
 """
-__version__ = "0.1.8"
+__version__ = "0.1.9"
