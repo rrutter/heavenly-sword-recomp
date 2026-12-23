@@ -168,8 +168,9 @@ Worth +0.2 to +0.4 FPS each at best (guess). Bundle them.
   out. More threads cannot help, only faster solver code, and that is flat too. Our trace counts some working threads as idle, so take
   the milliseconds as rough.
 - **D4. Collision tasks start late (new, flight 215).** Physics has five SPU places. When the collision phase begins, two to four of
-  them are still held by solver tasks with nothing left to do, which leave 0.6 to 0.8 ms later. 367 of 369 collision tasks started at the
-  moment one left. Guess: 0.2 to 0.35 ms a step late in the fight. First step: find out what those solver tasks wait for.
+  them are still held by solver tasks, which leave one after another, about 0.17 ms apart. 367 of 369 collision tasks started at the
+  moment one left. Guess: 0.2 to 0.35 ms a step late in the fight. First step: find out if a leaving task still does real work in that
+  time, or if it is our cost of ending one task and starting the next.
 - In flight 212, the longest fight so far, the main thread's wait for physics grew from 4 to 67 ms a second between the start and the end.
 - Extra physics helper threads are a dead end (flight 199). The time moved into the wait.
 
