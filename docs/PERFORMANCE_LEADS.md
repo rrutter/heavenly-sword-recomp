@@ -62,8 +62,10 @@ waits, the render thread and small runtime costs.
 
 Three pieces of work, in this order. Each goes into this port only in a form that gives exactly the same result.
 
-1. **The main thread stops waiting for cloth.** It waits 1.0 to 1.6 ms a frame at the end for flags and banners it does not draw
-   itself. Only what uses a flag would wait for it. Guess: +0.7 to +1.2 FPS. Open: who reads each flag's bounding box, and when.
+1. **Cheaper cloth.** The main thread waits 1.0 to 1.6 ms a frame for the last flags and banners. We hoped it could stop waiting, but a trace
+   shows it reads every flag's bounding box right after the wait, and culling needs them at once. So the work itself has to shrink. A banner of
+   about 1,500 constraints has only about 250 steps that depend on each other, so eight constraints of one banner can be solved at a time
+   with the same result to the last bit. On a PC a big banner costs a third of what it did. Next: measure it on the PS5.
 2. **Geometry read by the GPU straight from the game's memory**, instead of checking and copying it every frame. That stage is 8.7 ms
    of the render thread. Guess: up to +1.5 FPS early in the fight, little later on. Open: whether the PS5 driver allows it, how fast the
    CPU can still read that memory, and how to stop the game from overwriting it before the GPU has read it.
