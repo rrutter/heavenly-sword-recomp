@@ -58,6 +58,18 @@ waits, the render thread and small runtime costs.
 - Much shorter PS5 builds (flight 214): the generated files with code the PS5 never runs skip one slow compiler step. 46,000 seconds of
   processor time went down to 1,700, with no FPS difference that shows. Some jobs measured 1 to 4% slower, not explained.
 
+## Planned next
+
+Three pieces of work, in this order. Each goes into this port only in a form that gives exactly the same result.
+
+1. **The main thread stops waiting for cloth.** It waits 1.0 to 1.6 ms a frame at the end for flags and banners it does not draw
+   itself. Only what uses a flag would wait for it. Guess: +0.7 to +1.2 FPS. Open: who reads each flag's bounding box, and when.
+2. **Geometry read by the GPU straight from the game's memory**, instead of checking and copying it every frame. That stage is 8.7 ms
+   of the render thread. Guess: up to +1.5 FPS early in the fight, little later on. Open: whether the PS5 driver allows it, how fast the
+   CPU can still read that memory, and how to stop the game from overwriting it before the GPU has read it.
+3. **Cloth on the GPU.** About 11 ms of CPU time a frame, spread over several threads. Guess: +1.5 to +2 FPS. It belongs in this port only
+   if it is bit-identical, so the first question is whether the PS5's GPU rounds like the CPU. If not, it is an idea for a remaster.
+
 ## A. The job waits: 11 ms a frame
 
 ### A1. Cheaper animation jobs
@@ -188,16 +200,12 @@ mixer first gets much cheaper. Measure its longest block against its deadline fi
 
 ## G. Long-term
 
-All of Havok (the physics engine) native, and geometry or cloth on the GPU. These are big reworks, and each needs its own way to
+All of Havok (the physics engine) native, and more work on the GPU. These are big reworks, and each needs its own way to
 prove the results are the same.
 
 **The GPU has plenty of room.** Measured in 5-1 on the PS5 (flight 218, GPU time stamps): 1.9 to 2.0 ms a frame, about 5% busy. The
 render thread needs about 29 ms of CPU time for the same frame. So drawing less, or at a lower resolution, gains nothing here.
 
-- **Cloth** is the best candidate: about 11 ms of CPU time a frame, spread over several threads. Its result goes to the picture, to
-  its own next frame, and into one bounding box that the CPU reads. Open: who reads that box, and whether the PS5's GPU rounds like the CPU.
-- **Geometry**, read by the GPU straight from the game's memory: could be exact. The hard part is that the game may overwrite that memory
-  before the GPU has read it.
 - **Not animation, culling or the army jobs:** the CPU needs their results in the same frame.
 - Skinning of single vertices already runs on the GPU.
 
