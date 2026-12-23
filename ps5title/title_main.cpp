@@ -46,6 +46,7 @@ extern "C" int32_t scePthreadGetaffinity(pthread_t thread, uint64_t* mask);   /*
 extern "C" int32_t scePthreadSetaffinity(pthread_t thread, uint64_t mask);
 
 extern int hs_port_main(int argc, char** argv);
+#include "hs_env_best.h"
 #include "hs_lineup.h"
 
 /* ---------------------------------------------------------------------------
@@ -1134,6 +1135,10 @@ static void pin_place(const char* name)
     if (g_audio_excl && g_audio_cpu >= 0 && g_audio_cpu < 12 && std::strncmp(name, "spu FMOD mixer", 14)) {
         uint64_t m = 0x1FFFull & ~(3ull << (g_audio_cpu & ~1));
         const bool is_main = !std::strcmp(name, "ppu main");
+        if (!std::strcmp(name, "wws helper")) {      /* WWSJOB_HELPERS_CPUS=<mask>: the job helpers' CPUs, out of these */
+            const char* e = std::getenv("WWSJOB_HELPERS_CPUS"); const uint64_t w = e ? std::strtoull(e, nullptr, 0) & m : 0;
+            if (w) m = w;
+        }
         if (!is_main && ca_match(name)) m |= 1ull << 63;   /* mx_effective keeps it in cluster A while g_ca_state */
         if (g_ra_cpu >= 0 && !std::strcmp(name, "rsx frame")) m |= 1ull << 62;   /* mx_effective: that CPU alone while g_ra_state */
         if ((g_main_excl || g_ca_names[0] || g_ra_cpu >= 0) && !is_main) mx_register(m);
@@ -1697,6 +1702,7 @@ extern "C" int ps5_title_main(void)
     setenv("MUTEX_POLITE_LOG", "1", 0);
     read_env_file();
     hs_lineup_apply("/app0", [](const char* m) { say("%s", m); });   /* the flight's settings again, over the second read */
+    hs_env_best([](const char* m) { say("%s", m); });       /* what neither names: the best proven values */
     std::printf("[ps5] launch %d: WWSJOB_KERNEL_POKE=%s WWSJOB_NATIVE_LINGER_US=%s\n", launch,
                 std::getenv("WWSJOB_KERNEL_POKE") ? std::getenv("WWSJOB_KERNEL_POKE") : "(off)",
                 std::getenv("WWSJOB_NATIVE_LINGER_US") ? std::getenv("WWSJOB_NATIVE_LINGER_US") : "(default 200)");

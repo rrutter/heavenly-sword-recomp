@@ -23,8 +23,13 @@
 // Every record is worked by the same job code with the same inputs; only which job and which worker
 // does it changes. Proof on the PC: WWSJOB_SPLITCHK=1 (ps3recomp runtime/spu/wwsjob_native.c) runs
 // each list whole and in pieces on a sandbox and compares every write.
-//   HS_ANIM_SPLIT_MAXP=P   at most P pieces a list (default and most: 16)
-//   HS_ANIM_SPLIT_AB=S     cutting and not cutting in turns of S seconds ("[anim-split-ab] on|off")
+//   HS_ANIM_SPLIT_MAXP=P   at most P pieces a list (default 16, most 64). A list of 112 needs 19 pieces for N=6.
+//   HS_ANIM_SPLIT_AB=S     cutting and not cutting in turns of S seconds ("[anim-split-ab] on|off"); the job tables
+//                          and wait counters start over at each change
+//   HS_ANIM_SPLIT_B=M      with _AB: the off turns cut into pieces of M instead of not cutting
+// The game's push never asks whether the job list is full, so this file does: the list object holds the list's
+// capacity (+8, func_00CAEE84; 0 = not known, then nothing is held back), and a list is cut into fewer pieces, or not at all, when that would leave
+// less than kRoomLeft commands for the rest of the frame.
 // One report every 10 s: [anim-split] ...
 //
 // The wrappers come from scripts/hook_lifted.py --override 0x00B45E04 0x00B47550 0x00B47614
@@ -42,18 +47,25 @@ extern "C" uint8_t* vm_base;
 extern "C" void vm_swatch_note(uint32_t ea, uint32_t len);       // software write watch: told of every store made here
 void func_00CAE0E8(ppu_context* ctx);                             // the game's job wait (r3 = handle word, r4 = index); lifted code, C++ linkage
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
+extern "C" int hs_ft_on(void);                                   // HS_FRAME_TRACE (hs_hooks.cpp)
+extern "C" void hs_ft_anim_push(ppu_context* ctx, uint32_t rec, uint32_t owner, int after);
+extern "C" void wwsjob_epoch_next(void);                         // ps3recomp runtime/spu/wwsjob_native.c
+extern "C" void hs_main_group_set(const ppu_context* ctx, uint32_t handle, uint32_t limit);   // hs_hooks.cpp: the job wait's side
 
 namespace {
 constexpr uint32_t kLink = 0xE4, kDesc = 0x100, kHandle = 0x160, kKeep = 0x80;   // rec+0x100..0x17F
 constexpr uint32_t kKickLr = 0x00B47718u;     // func_00B4764C's call of func_00B45E04 returns here
-constexpr int kMaxP = 16, kMaxRec = 4096, kSlots = 32;
+constexpr int kMaxP = 64, kMaxRec = 4096, kSlots = 32;
+constexpr uint32_t kRoomLeft = 256;
 
 int env_int(const char* name, int dflt) { const char* e = std::getenv(name); return e && *e ? std::atoi(e) : dflt; }
 // read at the first call, not at load: the PS5 title sets its defaults (setenv) after static initialisation
 int chunk() { static const int v = [] { int n = env_int("HS_ANIM_SPLIT", 0); if (n < 0) n = 0;
                   if (n) std::fprintf(stderr, "[anim-split] animation lists of more than %d records are handed out as several jobs\n", n); return n; }(); return v; }
-int maxp() { static const int v = [] { int p = env_int("HS_ANIM_SPLIT_MAXP", kMaxP); return p < 2 ? 2 : p > kMaxP ? kMaxP : p; }(); return v; }
+int maxp() { static const int v = [] { int p = env_int("HS_ANIM_SPLIT_MAXP", 16); return p < 2 ? 2 : p > kMaxP ? kMaxP : p; }(); return v; }
 int ab_secs() { static const int v = env_int("HS_ANIM_SPLIT_AB", 0); return v; }
+int chunk_b() { static const int v = [] { int n = env_int("HS_ANIM_SPLIT_B", 0); if (n < 0) n = 0;
+                  if (n && ab_secs() > 0) std::fprintf(stderr, "[anim-split] turns of %d s: on = %d records a piece, off = %d\n", ab_secs(), chunk(), n); return n; }(); return v; }
 
 long long now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -63,7 +75,7 @@ bool turn_on() {
     const int ab = ab_secs();
     if (ab <= 0) return true;
     const int w = (int)((now_ms() / 1000 / ab) & 1);                    // window 0 on, 1 off
-    if (g_ab_last.exchange(w) != w) std::fprintf(stderr, "[anim-split-ab] %s\n", w ? "off" : "on");
+    if (g_ab_last.exchange(w) != w) { wwsjob_epoch_next(); std::fprintf(stderr, "[anim-split-ab] %s\n", w ? "off" : "on"); }
     return !w;
 }
 
@@ -83,7 +95,8 @@ Split g_split[kSlots];
 std::mutex g_mu;                         // kick and wait come from the game's main thread; the lock is for the table only
 
 std::atomic<unsigned long long> g_cut, g_cut_recs, g_cut_pieces, g_whole, g_other_caller, g_at_wait, g_at_unlink, g_at_kick,
-                                g_link_changed, g_handle_changed, g_bytes_left, g_no_slot, g_too_long, g_wait_us;
+                                g_link_changed, g_handle_changed, g_bytes_left, g_no_slot, g_too_long, g_wait_us, g_room_less;
+std::atomic<uint32_t> g_cap{0}, g_pushed_max{0};   // the job list: its capacity, the most commands it held as a list was cut
 std::atomic<long long> g_next_ms{0};
 std::atomic<unsigned long long> g_hist[7];      // records a list: 1 | 2-7 | 8-15 | 16-31 | 32-63 | 64-127 | 128+
 
@@ -99,6 +112,8 @@ void report() {
                  g_handle_changed.load(), g_bytes_left.load(), g_no_slot.load(), g_too_long.load());
     std::fprintf(stderr, "[anim-split] records a list 1|2-7|8-15|16-31|32-63|64-127|128+: %llu %llu %llu %llu %llu %llu %llu\n",
                  g_hist[0].load(), g_hist[1].load(), g_hist[2].load(), g_hist[3].load(), g_hist[4].load(), g_hist[5].load(), g_hist[6].load());
+    std::fprintf(stderr, "[anim-split] job list room: capacity %u commands, most pushed after a cut %u; lists cut less for want of room %llu\n",
+                 g_cap.load(), g_pushed_max.load(), g_room_less.load());
 }
 
 void drain(ppu_context* ctx) {
@@ -146,7 +161,20 @@ void finish(ppu_context* ctx, Split& s, uint64_t toc_wait) {
 }  // namespace
 
 // func_00B45E04(r3 = record, r4 = job list, r5 = queue, r6 = priority): submit the record's job.
+static void animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*));
+static void (*g_ft_body)(ppu_context*);
+static void ft_body(ppu_context* ctx) {
+    const uint32_t rec = (uint32_t)ctx->gpr[3], owner = (uint32_t)(ctx->gpr[4] ? ctx->gpr[4] : ctx->gpr[5]);
+    hs_ft_anim_push(ctx, rec, owner, 0);
+    g_ft_body(ctx);
+    drain(ctx);
+    hs_ft_anim_push(ctx, rec, owner, 1);
+}
 extern "C" void hs_animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*)) {
+    static const bool ft = hs_ft_on() != 0;
+    if (ft) { g_ft_body = body; animsplit_kick(ctx, ft_body); } else animsplit_kick(ctx, body);
+}
+static void animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*)) {
     const int N = chunk();
     if (!N) { body(ctx); return; }
     if ((uint32_t)ctx->lr != kKickLr) { g_other_caller++; body(ctx); return; }     // the single-record path: not a list
@@ -164,9 +192,19 @@ extern "C" void hs_animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*)) 
     const bool on = turn_on();
     g_hist[n < 2 ? 0 : n < 8 ? 1 : n < 16 ? 2 : n < 32 ? 3 : n < 64 ? 4 : n < 128 ? 5 : 6]++;
     if (n == kMaxRec) { g_too_long++; body(ctx); return; }
-    int np = (int)((n + (uint32_t)N - 1) / (uint32_t)N);
+    const uint32_t M = on ? (uint32_t)N : (uint32_t)chunk_b();          // records a piece this turn; 0 = whole
+    int np = M ? (int)((n + M - 1) / M) : 1;
     if (np > maxp()) np = maxp();
-    if (!on || np < 2) { g_whole++; body(ctx); report(); return; }
+    // func_00B45E04: r4 = a batch being filled (pushed by func_00CAE640, its own count; 0 for the soldiers' lists),
+    // r5 = the job list object, used when r4 is 0
+    const uint32_t owner = ctx->gpr[4] ? 0 : (uint32_t)ctx->gpr[5], jl = owner ? be32(owner + 4) : 0;
+    const uint32_t cap = jl ? be32(owner + 8) : 0, pushed = jl ? be16(jl + 0x10) : 0;
+    if (np > 1) {
+        g_cap = cap;
+        const uint32_t used = pushed + kRoomLeft, room = !cap ? 0xFFFFu : cap > used ? cap - used : 0;
+        if ((uint32_t)np > room) { np = room > 1 ? (int)room : 1; g_room_less++; }
+    }
+    if (np < 2) { g_whole++; body(ctx); report(); return; }
     Split* s = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -195,11 +233,51 @@ extern "C" void hs_animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*)) 
         if (j) std::memcpy(s->post[j], vm_base + s->first[j] + kDesc, kKeep);
     }
     g_cut++; g_cut_recs += n; g_cut_pieces += (unsigned)np;
+    if (jl) { const uint32_t p = be16(jl + 0x10); if (p > g_pushed_max.load()) g_pushed_max = p; }
     report();
+}
+
+// HS_MAIN_JOBS_GROUP=1 (needs HS_MAIN_JOBS and HS_JOBWAIT_PAUSE; off by default): func_006AD66C pushes five soldier lists and
+// then waits for all five, one after the other, with nothing between the waits but each list's own finish (func_00B45190 a
+// record; read from the EBOOT 2026-12-22: no way out of the loop, an empty list is skipped). Main may only run jobs below the
+// list it is waiting for, and stands still about half of that time. With this on it may run any job below the highest index the
+// loop is still going to wait for: read from the lists' own handles, not from what is pushed. Five workers run those jobs at
+// that moment anyway, so no new order arises; main only sees an earlier list done up to one job later.
+// HS_MAIN_JOBS_GROUP_AB=S: on and off in turns of S seconds ("[main-group] on|off"); a loop belongs to one turn.
+static bool group_on(bool first) {
+    static const int ab = env_int("HS_MAIN_JOBS_GROUP_AB", 0), v = env_int("HS_MAIN_JOBS_GROUP", 0) > 0 || ab > 0;
+    if (!v || ab <= 0) return v != 0;
+    static std::atomic<int> last{-1};
+    if (!first) return last.load() == 1;
+    const int on = !((now_ms() / 1000 / ab) & 1);
+    if (last.exchange(on) != on) { wwsjob_epoch_next(); std::fprintf(stderr, "[main-group] %s\n", on ? "on" : "off"); }
+    return on != 0;
+}
+// at the entry of func_00B47550 from func_006AD66C's loop: r30 = its object, r31 = 1..5 (the list about to be waited for)
+static void group_look(const ppu_context* ctx) {
+    constexpr uint32_t kLoopLr = 0x006AD744u;
+    if ((uint32_t)ctx->lr != kLoopLr) return;
+    const uint32_t obj = (uint32_t)ctx->gpr[30], i = (uint32_t)ctx->gpr[31];
+    if (i < 1 || i > 5 || !group_on(i == 1)) return;
+    const uint32_t base = be32(obj + 0x80);
+    if (base > 5 || (uint32_t)ctx->gpr[3] != obj + 12u * (base + i - 1)) return;       // not the loop as read
+    uint32_t handle = 0, top = 0;
+    for (uint32_t k = i; k <= 5; k++) {
+        const uint32_t head = be32(obj + 12u * (base + k - 1));
+        if (!head) continue;
+        uint32_t h = be32(head + kHandle + 4), x = be16(head + kHandle);
+        if (const Split* s = find(head)) { h = s->h32[s->np - 1]; x = s->h16[s->np - 1]; }   // its last piece
+        if (!h) continue;
+        if (!handle) handle = h;
+        if (h == handle && x > top) top = x;
+    }
+    if (handle) hs_main_group_set(ctx, handle, top);
 }
 
 // func_00B47550(r3 = list): wait for the list's job, then finish every record.
 extern "C" void hs_animsplit_wait(ppu_context* ctx, void (*body)(ppu_context*)) {
+    static const bool group = env_int("HS_MAIN_JOBS_GROUP", 0) > 0 || env_int("HS_MAIN_JOBS_GROUP_AB", 0) > 0;
+    if (group) group_look(ctx);
     if (chunk()) {
         const uint32_t head = be32((uint32_t)ctx->gpr[3]);
         if (head) {
@@ -208,6 +286,7 @@ extern "C" void hs_animsplit_wait(ppu_context* ctx, void (*body)(ppu_context*)) 
         }
     }
     body(ctx);
+    if (group) { drain(ctx); hs_main_group_set(nullptr, 0, 0); }          // the list's waits are over
 }
 
 // func_00B47614(r3 = list): take the list apart. After the wait in the game's own order; if a cut list ever

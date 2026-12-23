@@ -393,8 +393,50 @@ if(_hs_extra_srcs)
             COMMENT "anim job module: hooked copy for the native call tree" VERBATIM)
         set_source_files_properties("${_hs_anim_dir}/spu_recomp.c" PROPERTIES HEADER_FILE_ONLY TRUE)
         set(_hs_anim_native "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_jobnt_anim.c")
-        target_sources(${PORT_TARGET} PRIVATE "${_hs_anim_native}" "${_hs_anim_dir}/nt_tree.c" "${_hs_anim_gen}/spu_recomp.c")
-        list(APPEND _hs_extra_srcs "${_hs_anim_native}" "${_hs_anim_dir}/nt_tree.c" "${_hs_anim_gen}/spu_recomp.c")
+        # HS_ANIM_NT_IDLE: tree roots this build keeps but does not run by default (the PS5 runs with
+        # HS_ANIM_NATIVE_SKIP=D7E0), moved unchanged into a file of their own, so that HS_NO_SLP can name it:
+        # D7E0 took the PS5's clang 2,814 of the 2,815 s of the tree's file.
+        set(HS_ANIM_NT_IDLE "" CACHE STRING "Anim job: native-tree roots in a file of their own (hex)")
+        set(_hs_anim_nt "${_hs_anim_dir}/nt_tree.c")
+        if(HS_ANIM_NT_IDLE)
+            string(REPLACE " " ";" _hs_anim_idle "${HS_ANIM_NT_IDLE}")
+            set(_hs_anim_nt "${CMAKE_BINARY_DIR}/hs_anim_nt/nt_tree.c" "${CMAKE_BINARY_DIR}/hs_anim_nt/nt_idle.c")
+            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/hs_nt_take.py" "${_hs_anim_dir}/nt_tree.c" ${_hs_anim_nt} ${_hs_anim_idle}
+                            RESULT_VARIABLE _airc OUTPUT_VARIABLE _aiout ERROR_VARIABLE _aierr)
+            if(NOT _airc EQUAL 0)
+                message(FATAL_ERROR "hs_nt_take.py failed: ${_aiout} ${_aierr}")
+            endif()
+            string(STRIP "${_aiout}" _aiout)
+            message(STATUS "anim native tree: ${_aiout}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_hs_anim_dir}/nt_tree.c")
+        endif()
+        # HS_ANIM_PLACE_COPIES=n: n more copies of root 10EE8, each in a file of its own and 16 bytes further into its
+        # 64-byte line than the one before, for the measurement HS_ANIM_PLACE=1 (port/ext/hs_anim_place.h).
+        set(HS_ANIM_PLACE_COPIES "0" CACHE STRING "Anim job: further copies of root 10EE8 for HS_ANIM_PLACE")
+        if(HS_ANIM_PLACE_COPIES GREATER 0)
+            set(_hs_pl "${CMAKE_BINARY_DIR}/hs_anim_nt")
+            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/hs_nt_take.py" "${_hs_anim_dir}/nt_tree.c" "${_hs_pl}/unused_rest.c" "${_hs_pl}/root_10ee8.inc" 10EE8
+                            RESULT_VARIABLE _airc OUTPUT_VARIABLE _aiout ERROR_VARIABLE _aierr)
+            if(NOT _airc EQUAL 0)
+                message(FATAL_ERROR "hs_nt_take.py failed: ${_aiout} ${_aierr}")
+            endif()
+            set(_hs_pl_list "")
+            foreach(_k RANGE 1 ${HS_ANIM_PLACE_COPIES})
+                file(CONFIGURE OUTPUT "${_hs_pl}/place_${_k}.c" CONTENT "/* generated: copy ${_k} of root 10EE8 (HS_ANIM_PLACE_COPIES) */
+#if defined(__ELF__)
+__asm__(\".pushsection .text.hs_anim_pad${_k},\\\"axR\\\",@progbits\\n.p2align 4\\n.skip 16, 0xCC\\n.popsection\");
+#endif
+#define nt_b2bca427_10EE8 nt_b2bca427_10EE8_P${_k}
+#include \"root_10ee8.inc\"
+")
+                list(APPEND _hs_anim_nt "${_hs_pl}/place_${_k}.c")
+                string(APPEND _hs_pl_list " X(${_k})")
+            endforeach()
+            file(CONFIGURE OUTPUT "${_hs_pl}/hs_anim_place_list.h" CONTENT "#define HS_ANIM_PLACE_LIST(X)${_hs_pl_list}\n")
+            message(STATUS "anim native tree: ${HS_ANIM_PLACE_COPIES} more copies of 10EE8 (HS_ANIM_PLACE)")
+        endif()
+        target_sources(${PORT_TARGET} PRIVATE "${_hs_anim_native}" ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c")
+        list(APPEND _hs_extra_srcs "${_hs_anim_native}" ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c")
         # the keyframe kernel + key cache of root 0x10EE8 (scripts/anim_kernel_gen.py), when generated
         if(EXISTS "${_hs_anim_dir}/hs_anim_k10ee8.c")
             target_sources(${PORT_TARGET} PRIVATE "${_hs_anim_dir}/hs_anim_k10ee8.c")
@@ -495,6 +537,12 @@ if(_hs_extra_srcs)
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
         COMPILE_DEFINITIONS "${_hs_extra_defs}"
         COMPILE_OPTIONS "-O2;${_hs_spu_isa}")
+    if(_hs_anim_native AND (HS_ANIM_NT_IDLE OR HS_ANIM_PLACE_COPIES GREATER 0))   # the split tree sits in the build folder: the lift's header is not beside it
+        set_property(SOURCE ${_hs_anim_nt} APPEND PROPERTY INCLUDE_DIRECTORIES "${_hs_anim_dir}")
+    endif()
+    if(_hs_anim_native AND HS_ANIM_PLACE_COPIES GREATER 0)
+        set_property(SOURCE "${_hs_anim_native}" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_BINARY_DIR}/hs_anim_nt")   # hs_anim_place_list.h
+    endif()
     if(_hs_clip_native)
         # The tree a second time with exact SPU floats (no SPU_FAST_FLOAT_ONLY): what a job
         # with degenerate shadow cascades runs on (port/ext/hs_clip_exact.c, hs_jobnt.c).
@@ -508,6 +556,23 @@ if(_hs_extra_srcs)
         set_property(SOURCE "${_hs_clip_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_JOBNT_DEFAULT=${HS_CLIP_NATIVE_DEFAULT}")
         # the tree's hand-written kernel (port/ext/hs_clip_kernel.h, HS_CLIP_NATIVE=3|4)
         set_property(SOURCE "${_hs_clip_dir}/nt_tree.c" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/../ext")
+    endif()
+    # HS_CLIP_FI_FINITE: the reciprocal estimate of zero stays a large number in the culling job, as on the SPU
+    # (port/ext/hs_clip_ffix.h; run time HS_CLIP_FI_FINITE=0 or _AB=n). Lifted job and fast tree, not the exact twin.
+    option(HS_CLIP_FI_FINITE "Visibility-culling job: 1/0 stays a large number, as on the SPU" ON)
+    if(HS_CLIP_FI_FINITE AND NOT HS_CLIP_FLOATS_EXACT)
+        set(_lf "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_clip_ffix.h")
+        if(HS_CLANG_FLAG)
+            set(_lfopt "/FI${_lf}")
+        else()
+            set(_lfopt "--include=${_lf}")
+        endif()
+        foreach(_f "${_hs_clip_dir}/spu_recomp.c" "${_hs_clip_dir}/nt_tree.c" "${CMAKE_BINARY_DIR}/hs_clip_native/spu_recomp.c"
+                   "${CMAKE_BINARY_DIR}/hs_lean/jobmod_aff836ee08f2_e3578/spu_recomp.c")
+            set_property(SOURCE "${_f}" APPEND PROPERTY COMPILE_OPTIONS "${_lfopt}")
+            set_property(SOURCE "${_f}" APPEND PROPERTY OBJECT_DEPENDS "${_lf}")
+        endforeach()
+        message(STATUS "culling job: the reciprocal estimate of zero stays a large number (HS_CLIP_FI_FINITE)")
     endif()
     # HS_CLIP_FLOATS_EXACT (a reference build for tests, never flown): the culling job's
     # lifted code and tree without SPU_FAST_FLOAT_ONLY, so with SPU_FAST_FLOAT=0 (the
@@ -526,7 +591,7 @@ if(_hs_extra_srcs)
     # would the PS3 compute here" (the not-a-number track of 2026-12-11).
     option(HS_ANIM_FLOATS_EXACT "Soldier animation job: exact SPU floats throughout (reference build)" OFF)
     if(HS_ANIM_FLOATS_EXACT AND _hs_anim_native)
-        foreach(_f "${_hs_anim_dir}/spu_recomp.c" "${_hs_anim_dir}/nt_tree.c" "${_hs_anim_gen}/spu_recomp.c"
+        foreach(_f "${_hs_anim_dir}/spu_recomp.c" ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c"
                    "${_hs_anim_dir}/hs_anim_k10ee8.c" "${_hs_anim_ksearch}")
             if(_f)
                 set_property(SOURCE "${_f}" PROPERTY COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
@@ -618,7 +683,7 @@ if(_hs_extra_srcs)
     # (chapter 1-1: a joint's rotation track, every frame; 2026-12-11).
     option(HS_ANIM_FLOATS_RZ "Soldier animation job: built for the native round-toward-zero float path" OFF)
     if(HS_ANIM_FLOATS_RZ AND _hs_anim_native AND NOT HS_ANIM_FLOATS_EXACT)
-        foreach(_f "${_hs_anim_dir}/nt_tree.c" "${_hs_anim_gen}/spu_recomp.c"
+        foreach(_f ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c"
                    "${_hs_anim_dir}/hs_anim_k10ee8.c" "${_hs_anim_ksearch}")
             if(_f)
                 set_property(SOURCE "${_f}" PROPERTY COMPILE_DEFINITIONS "SPU_USE_DISPATCH_MT;SPU_FLOAT_RZ_IMAGE;SPU_FLOAT_RZ_ALWAYS")
@@ -637,7 +702,7 @@ if(_hs_extra_srcs)
         else()
             set(_fgopt "--include=${_fg}")
         endif()
-        foreach(_f "${_hs_anim_dir}/nt_tree.c" "${_hs_anim_gen}/spu_recomp.c"
+        foreach(_f ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c"
                    "${_hs_anim_dir}/hs_anim_k10ee8.c" "${_hs_anim_ksearch}")
             if(_f)
                 set_property(SOURCE "${_f}" APPEND PROPERTY COMPILE_OPTIONS "${_fgopt}")
@@ -658,7 +723,7 @@ if(_hs_extra_srcs)
         else()
             set(_ffopt "--include=${_ff}")
         endif()
-        foreach(_f "${_hs_anim_dir}/nt_tree.c" "${_hs_anim_gen}/spu_recomp.c"
+        foreach(_f ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c"
                    "${_hs_anim_dir}/hs_anim_k10ee8.c" "${_hs_anim_ksearch}")
             if(_f)
                 set_property(SOURCE "${_f}" APPEND PROPERTY COMPILE_OPTIONS "${_ffopt}")
@@ -673,6 +738,27 @@ if(_hs_extra_srcs)
             set_property(SOURCE "${_hs_anim_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_ANIM_KSEARCH_ROOT=0x6940u")
         endif()
         set_property(SOURCE "${_hs_anim_native}" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/../ext")
+    endif()
+    # HS_FLAGS_FI_FINITE: the cloth job with the same fix (port/ext/hs_anim_ffix.h). Two points of a constraint in one
+    # spot: distance 0, 1/0 = a large number on the SPU and 0 times it is 0, the points stay; the fast floats made every
+    # point of the cloth a not-a-number, for good (found 2026-12-22: chapter 5 on foot, one cloth, 48 of its 50 points).
+    # In every form of the solver: tree, hand loop, four side by side, translated.
+    option(HS_FLAGS_FI_FINITE "Cloth (flags) job: 1/0 stays a large number, as on the SPU" ON)
+    if(HS_FLAGS_FI_FINITE)
+        set(_cf "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_anim_ffix.h")
+        if(HS_CLANG_FLAG)
+            set(_cfopt "/FI${_cf}")
+        else()
+            set(_cfopt "--include=${_cf}")
+        endif()
+        foreach(_f "${_hs_flags_dir}/nt_tree.c" "${_hs_flags_gen}/spu_recomp.c" "${_hs_flags_kernel}" "${_hs_flags_x4}"
+                   "${_hs_flags_dir}/spu_recomp.c" "${CMAKE_BINARY_DIR}/hs_lean/jobmod_56273c8e9287_e17E0/spu_recomp.c")
+            if(_f)
+                set_property(SOURCE "${_f}" APPEND PROPERTY COMPILE_OPTIONS "${_cfopt}")
+                set_property(SOURCE "${_f}" APPEND PROPERTY OBJECT_DEPENDS "${_cf}")
+            endif()
+        endforeach()
+        message(STATUS "cloth job: the reciprocal estimate of zero stays a large number (HS_FLAGS_FI_FINITE)")
     endif()
     if(_hs_flags_native)
         set_property(SOURCE "${_hs_flags_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_FLAGS_DEFAULT=${HS_FLAGS_NATIVE_DEFAULT}")

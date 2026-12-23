@@ -10,7 +10,8 @@ How to read it:
   is a correctness test: in our army battle the PC waits about 2.2 ms a frame on animation jobs, the PS5
   about 7 in its test level.
 - The yardstick is level 5-1, "Bohan's Army": one full fight with barrels and catapults, about five minutes.
-  A real PS3 averages 19.3 FPS there. The port, on December 22, 2026: 28.0 average, 26.5 in its worst 30 seconds.
+  A real PS3 averages 19.3 FPS there. The port, on December 23, 2026: 28.9 average, 25.0 in its worst
+  30 seconds (mean of two fights, flights 214 and 214b). On December 22: 28.0 and 26.5 (one fight, flight 207).
 - **Gains marked "guess" are guesses.** Everything else is a measurement, or says what it is.
 - Names in backticks are the port's own switches. Not all of them exist in this repository.
 
@@ -44,12 +45,18 @@ waits, the render thread and small runtime costs.
 
 - Slow thread-local lookups taken out of the hot paths (flight 207, in builder 0.1.11): likely +0.8 to +1 FPS on the
   PS5. Animation and army jobs run 7 to 11% faster there.
-- Two helper threads that run jobs while the main thread waits (not yet in the public tree). Flight 208: +0.66 FPS, give or take 0.26. Flight 209:
-  +0.14, give or take 0.36, so no clear gain. Both waits together fell by about 0.5 ms each time. Off by default.
-- Better use of those helpers (not yet in the public tree), each piece flown on its own. Smaller animation jobs, 6 soldiers instead of 12
+- Two helper threads that run jobs while the main thread waits (builder 0.1.12, on by default on the PS5 only). Flight 208: +0.66 FPS,
+  give or take 0.26. Flight 209: +0.14, give or take 0.36, so no clear gain. Both waits together fell by about 0.5 ms each time.
+- Better use of those helpers (also 0.1.12), each piece flown on its own. Smaller animation jobs, 6 soldiers instead of 12
   (flight 210): both waits 0.28 ms shorter. Helpers and the main thread may take later animation jobs (flight 211): 0.23 and 0.45 ms
   shorter. Helpers run cloth four at a time, like the workers (flight 212): the drain 0.38 ms shorter. None of these shows a clear FPS
   gain by itself; one fight cannot resolve less than about 0.3 FPS.
+- Cloth, hair and face jobs no longer wait for the army's jobs in front of them (flight 213, also 0.1.12): the drain 0.40 ms shorter, give or
+  take 0.07, in 51 of 53 pairs of turns.
+- Two accuracy fixes for one cause: 1/0 is a large number on an SPU and "infinite" on a PC. In the cloth it could turn a flag into garbage for
+  good (rare), in the culling job it put objects of size zero into the shadow maps. Neither changes speed.
+- Much shorter PS5 builds (flight 214): the generated files with code the PS5 never runs skip one slow compiler step. 46,000 seconds of
+  processor time went down to 1,700, with no FPS difference that shows. Some jobs measured 1 to 4% slower, not explained.
 
 ## A. The job waits: 11 ms a frame
 
@@ -67,7 +74,7 @@ waits, the render thread and small runtime costs.
   all five workers full. About 0.7 pass behind a **barrier** (a marker that says "finish everything before this
   first") with workers free. The last 0.9 to 1.0 go on the last cloth jobs.
 - **State:** the cloth part is done (flight 212, above). For the barrier: cloth, hair and face jobs stand behind one that only protects
-  the army's own jobs, so they could start early. That is built and clean on eight PC levels, not flown yet.
+  the army's own jobs, so they now start early (flight 213, above).
 - **Next step:** make the army jobs cheaper. A shorter army job has paid before (flight 151, +0.5 FPS).
 - **Dead if:** the army and cloth jobs have no waste left to cut without changing their results.
 
@@ -146,9 +153,17 @@ Worth +0.2 to +0.4 FPS each at best (guess). Bundle them.
 
 - **Saw:** near the end of 5-1 a siege engine pushes through the field of wreckage. The physics step on the main thread
   grows from 2.0 to 8.0 ms: collision work from 0.15 to 3.6 ms, and the job queue with its wait from 0.7 to 3.6.
-- **D1. The collision call chain in native code.** Guess: +0.5 to +1.5 FPS in that stretch.
-- **D2. What the physics SPU threads do while awake.** Only about a third of their awake time is certainly physics code. The
-  rest is waiting or our own runtime, and the profile cannot tell which. Split the two before building anything.
+- **How much it varies:** the main thread's physics wait after the first 200 seconds was 1.5 to 3.1 ms a frame over seven fights of
+  flights 208 to 214b. That decides most of the difference between two fights.
+- **D1. The main thread's own collision work.** Mapped in flight 213: 2.3 ms a frame late in the fight, about 11 jobs a step against 2 early.
+  It is flat: convex pairs 0.78 ms, the walk over child pairs 0.41, compound shapes 0.35, ground mesh 0.51. Our own helpers are only 0.15 of it.
+  Guess: code 1.5 times as fast would save 0.4 ms a step. It needs a compare mode for main-thread code first.
+- **D2. The same collision job takes 0.22 ms on the main thread and about 1 ms on an emulated SPU.** Most of the SPU side is translated code.
+  1.5 times as fast there would save up to 0.8 ms a step (model, not a forecast). The generated native trees we have are not the way: they lost
+  on the PS5 (see the dead ends) and were 10 to 14% slower on the PC on December 23. Hand-written kernels for the hottest loops are open.
+- **D3. The solver's jobs run one after another.** Late in 5-1 five threads stand by while one works, 1.3 to 1.6 ms a step in flights 214 and
+  214b (0.1 in flight 213, none early in a fight). It is Havok's own rule, so the PS3 does it too: a batch must end before the next is handed
+  out. More threads cannot help. Only faster solver code can, and nearly all of it is translated code today.
 - In flight 212, the longest fight so far, the main thread's wait for physics grew from 4 to 67 ms a second between the start and the end.
 - Extra physics helper threads are a dead end (flight 199). The time moved into the wait.
 
@@ -173,7 +188,7 @@ prove the results are the same.
 
 1. Measure first. Name the wait or function it shortens, and by how much at best.
 2. Build it behind a switch, off by default, with a compare mode.
-3. Play seven levels on the PC: 0 mismatches, 0 crashes.
+3. Play eight levels on the PC: 0 mismatches, 0 crashes.
 4. Fly one fight on the PS5, with the switch going on and off every 5 seconds. One fight's on-minus-off has an error of about
    0.2 to 0.3 FPS, and two separate fights differ by about 1. The wait times are far steadier than FPS, so read those too.
 5. Win or lose, write it down here or in the dead ends.

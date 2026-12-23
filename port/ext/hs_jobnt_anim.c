@@ -37,4 +37,10 @@ __thread unsigned hs_anim_fspecial;
 #  endif
 #  define JN_FSPECIAL hs_anim_fspecial
 #endif
+/* HS_ANIM_PLACE_COPIES builds: the generated list of further copies of 0x10EE8 (hs_anim_place.h) */
+#if defined(__has_include)
+#  if __has_include("hs_anim_place_list.h")
+#    include "hs_anim_place_list.h"
+#  endif
+#endif
 #include "hs_jobnt.c"

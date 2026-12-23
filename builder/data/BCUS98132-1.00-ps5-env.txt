@@ -1,5 +1,5 @@
 # The settings the PS5 version was tuned and tested with (speed only: the game itself is unchanged).
-# One NAME=value a line. A line starting with # is ignored. Delete a line to go back to the plain setting.
+# One NAME=value a line. A line starting with # is ignored. To turn one off, set it to 0 (a deleted line may come back as its default).
 #
 # Take the # off the next line for a frames-per-second counter on screen.
 # HS_SHOW_FPS=1
@@ -47,7 +47,13 @@ HS_ANIM_KEYCACHE_BITS=14
 HS_ANIM_KEYCACHE_PF=2
 HS_ARMY2_UDIV=0
 HS_SPU_CTL=1
-HS_ANIM_SPLIT=12
+HS_ANIM_SPLIT=6
+HS_ANIM_SPLIT_MAXP=64
+HS_MAIN_JOBS_GROUP=1
+WWSJOB_HELPERS=2
+WWSJOB_HELPERS_LATER=1
+WWSJOB_HELP_BATCH=1
+WWSJOB_BARRIER_PASS=1
 HS_MAIN_JOBS=2
 HS_HK_NOTES=1
 HS_SPU_FILL=1

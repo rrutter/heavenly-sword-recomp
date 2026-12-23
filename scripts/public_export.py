@@ -26,6 +26,9 @@ PRIVATE = ['.gitignore', 'CLAUDE.md', 'FIXES.md', 'diary.md', 'README.md', 'kimi
            'wt-*', 'port/ext/*.inc', '*/__pycache__/*', '*.pyc', 'disc-path.txt', 'game/*', 'play/*']
 PRIVATE_OK = ['port/ext/hs_army2_skip_call.inc']   # a hand-written call line, no game code
 
+# a file with this word in it is private: the export stops before it writes anything
+MARKER = b'PRIVATE-' + b'NEVER-EXPORT'
+
 # the public face: public/X -> X
 PUBLIC_DIR = 'public/'
 
@@ -73,6 +76,9 @@ def main():
     for r in repos:
         if os.path.exists(os.path.join(out, r)):
             sys.exit(f'{os.path.join(out, r)} exists: pick a fresh folder')
+    marked = [f for f in files() if route(f) and MARKER in open(os.path.join(REPO, f), 'rb').read()]
+    if marked:
+        sys.exit('private files on the way out, nothing written: ' + ', '.join(marked))
     count = dict.fromkeys(repos, 0)
     dropped = []
     for rel in files():

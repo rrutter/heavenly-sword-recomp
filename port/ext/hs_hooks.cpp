@@ -34,6 +34,7 @@
 #include <string>
 #include "ppu_context.h"
 #include "ps3emu/ps3_ftrace.h"
+#include "ps3emu/thread_name.h"
 
 extern "C" uint8_t* vm_base;
 extern "C" { void (*hs_main_lend_fn)(int on) = nullptr; }   /* HS_MAIN_LEND: set by the PS5 title */
@@ -61,6 +62,42 @@ inline void cpu_relax()
  * for). PS5 log 157, Dawn Siege: main waits ~17 ms of a 43 ms frame, 9 ms of it with all five
  * workers busy and jobs still unclaimed, on a core of its own. */
 extern "C" int wwsjob_native_help(uint32_t list_ea, uint32_t limit);
+/* WWSJOB_HELPERS=<n> (SDK wwsjob_native.c): helper threads that run jobs beside main, only while one of the
+ * two waits below is published to them. HelpWait publishes the wait and takes it back when the wait is over. */
+extern "C" int wwsjob_helpers_on(void);
+extern "C" void wwsjob_helpers_turn(void);
+extern "C" int wwsjob_helpers_epoch(void);
+extern "C" int wwsjob_helpers_begin(uint32_t list_ea, uint32_t limit);
+extern "C" void wwsjob_helpers_limit(uint32_t list_ea, uint32_t limit);
+extern "C" void wwsjob_helpers_end(void);
+extern "C" void wwsjob_helpers_wait_ended(uint32_t list_ea, uint32_t limit);
+extern "C" void wwsjob_core_census(int cores[3], int* helping);
+extern "C" int wwsjob_waitsplit_on(void);             /* WWSJOB_WAITSPLIT=1 (needs HS_JOBPROF=3): what a job wait is made of */
+extern "C" void wwsjob_waitsplit_wait(int which, uint32_t list_ea, uint32_t target, long long t0, long long t1);
+extern "C" void wwsjob_waitsplit_report(double sec);
+extern "C" int wwsjob_waitsplit_rec(uint32_t list_ea, uint32_t ix, long long out[5]);
+extern "C" const char* wwsjob_module_label(uint32_t sig);
+extern "C" unsigned ppu_boot_frames_presented(void);
+struct HelpWait {
+    bool mine = false; uint32_t list = 0, limit = 0;
+    void want(uint32_t l, uint32_t lim) {             /* cheap while nothing changes: called once a look */
+        if (l == list && lim == limit) return;
+        if (mine && l == list) { limit = lim; wwsjob_helpers_limit(l, lim); return; }
+        if (mine) wwsjob_helpers_end();
+        list = l; limit = lim; mine = wwsjob_helpers_begin(l, lim) != 0;
+    }
+    ~HelpWait() { if (mine) wwsjob_helpers_end(); }
+};
+/* HS_JOBPROF=3, [jobcores]: cores (CPU pairs) with 0, 1, 2 siblings in a job, [0] as a wait begins, [1] while main
+ * waits with nothing to run itself (a look every 256 turns of the pause loop) */
+std::atomic<long long> g_cc[2][5];                    /* looks, cores with 0, 1, 2, helping threads in a job */
+bool g_cc_on = false;
+void core_look(int which)
+{
+    int c[3], h; wwsjob_core_census(c, &h);
+    g_cc[which][0]++; for (int i = 0; i < 3; i++) g_cc[which][1 + i] += c[i];
+    g_cc[which][4] += h;
+}
 /* HS_MAIN_JOBS_AB=<secs>: helping and not helping in turns of <secs> seconds ("[main-jobs] on|off"),
  * so one flight's FPS splits by state on the same scene. Read once per wait, not per spin. */
 int main_jobs()
@@ -200,13 +237,35 @@ struct Lend {
     }
 };
 
+/* HS_MAIN_JOBS_GROUP (hs_animsplit.cpp): the soldier loop, on this context, will wait for every job below `limit` of this
+ * handle's list before it does anything else. Written and read by the one thread that runs the loop. */
+struct MainGroup { const ppu_context* ctx; uint32_t handle, limit; } g_mg{};
+std::atomic<long long> g_mg_jobs{0}, g_mg_waits{0}, g_mg_bad{0};
+long long g_mg_next = 0;
+void mg_report()
+{
+    LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t);
+    if (t.QuadPart < g_mg_next) return;
+    if (g_mg_next) std::fprintf(stderr, "[main-group] so far: %lld waits of the soldier loop, %lld jobs of its later lists run by main; "
+                                "limit below the wait's own target or past the pushed jobs %lld\n", g_mg_waits.load(), g_mg_jobs.load(), g_mg_bad.load());
+    g_mg_next = t.QuadPart + 10 * f.QuadPart;
+}
+
 /* func_00CAE0E8's condition, read as it reads it: list = [r3+4]; done =
  * min([list+0x12], [list+0x14..0x1E]) (u16); it returns once r4 <= done. */
 void jobwait_pause(const ppu_context* ctx)
 {
     const int help = main_jobs();
     const int lend = main_lend(); Lend lent;
+    const int helpers = help ? wwsjob_helpers_on() : 0; HelpWait hw;
     const uint32_t h = (uint32_t)ctx->gpr[3], target = (uint32_t)ctx->gpr[4];
+    uint32_t group = 0;                                               /* HS_MAIN_JOBS_GROUP: main's own limit in this wait */
+    if (help && g_mg.ctx == ctx && g_mg.handle == h) {
+        g_mg_waits++;
+        if (g_mg.limit < target || g_mg.limit > be16(be32(h + 4) + 0x10)) g_mg_bad++;
+        else if (g_mg.limit > target) group = g_mg.limit;
+        mg_report();
+    }
     for (unsigned spin = 0; spin < (1u << 30); spin++) {
         const uint32_t list = be32(h + 4);
         uint32_t done = be16(list + 0x12);
@@ -215,8 +274,11 @@ void jobwait_pause(const ppu_context* ctx)
             const uint32_t v = be16(list + 0x14 + 2 * i);
             if (v < done) done = v;
         }
-        if (target <= done) return;
+        if (target <= done) { if (helpers) wwsjob_helpers_wait_ended(list, target); return; }
+        if (helpers) hw.want(list, target | 0x80000000u);          /* bit 31: with WWSJOB_HELPERS_LATER helper threads may take jobs behind the target */
+        if (g_cc_on && (spin & 255u) == 255u) core_look(1);
         if (help && wwsjob_native_help(list, target)) continue;   /* ran a job it was waiting for */
+        if (group && wwsjob_native_help(list, group)) { g_mg_jobs++; continue; }   /* one the loop waits for next */
         if (lend && spin >= LEND_SPINS) {
             if (spin == LEND_SPINS) lent.begin(lend, list, 0, target);
             else if (!(spin & (LEND_LOOK - 1))) lent.look(list, target);
@@ -233,6 +295,7 @@ void jobwait_pause(const ppu_context* ctx)
 void drain_help(const ppu_context* ctx, int help, int lend)
 {
     const uint32_t h = (uint32_t)ctx->gpr[3]; Lend lent;
+    const int helpers = help ? wwsjob_helpers_on() : 0; HelpWait hw;
     for (unsigned spin = 0; spin < (1u << 30); spin++) {
         const uint32_t list = be32(h + 4);
         uint32_t end = be16(list + 0x10);
@@ -243,7 +306,9 @@ void drain_help(const ppu_context* ctx, int help, int lend)
             const uint32_t v = be16(list + 0x14 + 2 * i);
             if (v < done) done = v;
         }
-        if (done >= end) return;
+        if (done >= end) { if (helpers) wwsjob_helpers_wait_ended(list, end); return; }
+        if (helpers) hw.want(list, end);
+        if (g_cc_on && (spin & 255u) == 255u) core_look(1);
         if (help && wwsjob_native_help(list, 0x10000u)) continue;
         if (lend && spin >= LEND_SPINS) {
             if (spin == LEND_SPINS) lent.begin(lend, list, 1, 0x10000u);
@@ -251,6 +316,195 @@ void drain_help(const ppu_context* ctx, int help, int lend)
         }
         for (int k = 0; k < 8; k++) cpu_relax();
     }
+}
+
+/* ---- HS_FRAME_TRACE=<secs> (measures only, off by default; needs WWSJOB_WAITSPLIT=1): every <secs> seconds one frame of a job
+ * list is written out event by event (HS_FRAME_TRACE_N=<n>: n frames in a row): each push (index, module, main or another thread,
+ * the guest call chain), each of the PPU's two waits (what it covered as it began), each job (runner, claimed, body, end).
+ * A frame runs from the first push after the list was reset to the next such push. Outside a traced frame it costs one test per
+ * push and wait. In one: a clock reading and a stack walk per push or wait. The jobs' times are the records WWSJOB_WAITSPLIT keeps
+ * anyway; they are copied before the new frame's first push and written by a thread of their own. */
+uint32_t job_module(uint32_t desc, uint32_t bytes);
+struct FtEv { long long t0, t1; int kind; bool main; uint32_t a[8], lr[5]; };   /* 0 push: index, module sig, type, first wait word; 1 list wait, 2 drain wait: target, next, unclaimed, running, done, later, calls */
+struct FtJob { uint32_t ix; long long v[5]; };
+struct FtFrame {
+    std::atomic<int> state{0};                        /* 0 free, 1 being filled, 2 being written */
+    std::atomic<int> n{0}; FtEv ev[700]; int nj = 0; FtJob job[1024];
+    long long t0 = 0, t1 = 0, copy = 0; uint32_t list = 0, end = 0; unsigned frame = 0; int quick[2] = { 0, 0 };
+};
+struct FtList { std::atomic<uint32_t> ea{0}; uint32_t last = 0; int left = 0; long long next = 0; std::atomic<FtFrame*> cur{nullptr}; };
+FtList g_ftl[2];
+FtFrame g_ftf[6];
+std::atomic<int> g_ft_live{0};                        /* lists with a frame being traced */
+DWORD g_ft_main = 0;
+int ft_secs() { static const int v = [] { const char* e = std::getenv("HS_FRAME_TRACE"); const int n = e ? std::atoi(e) : 0; return n > 0 && wwsjob_waitsplit_on() ? n : 0; }(); return v; }
+FtList* ft_list(uint32_t ea) {
+    for (auto& l : g_ftl) { uint32_t e = l.ea.load(); if (e == ea) return &l; if (!e && l.ea.compare_exchange_strong(e, ea)) return &l; if (e == ea) return &l; }
+    return nullptr;
+}
+void ft_chain(const ppu_context* ctx, uint32_t out[5]) {
+    out[0] = (uint32_t)ctx->lr; uint32_t sp = (uint32_t)ctx->gpr[1];
+    for (int i = 1; i < 5; i++) {
+        out[i] = 0;
+        if (sp < 0x10000u || sp >= 0xF0000000u || (sp & 7)) return;
+        const uint32_t up = be32(sp + 4);
+        if (up <= sp || up - sp > 0x100000u) return;
+        out[i] = be32(up + 20); sp = up;
+    }
+}
+DWORD WINAPI ft_write(LPVOID p) {
+    FtFrame& f = *(FtFrame*)p;
+    const double us = 1e6 / (double)g_freq.QuadPart;
+    auto T = [&](long long t) { return t ? (double)(t - f.t0) * us : -1.0; };
+    std::string s; char b[400];
+    const int n = f.n.load() < 700 ? f.n.load() : 700;
+    snprintf(b, sizeof b, "[ft] frame %u list %08X: %d events (%d dropped), %d commands, %.1f us; waits that returned at once: list %d, drain %d; copy %.1f us\n",
+             f.frame, f.list, n, f.n.load() - n, f.nj, T(f.t1), f.quick[0], f.quick[1], (double)f.copy * us); s += b;
+    for (int i = 0; i < n; i++) {
+        const FtEv& e = f.ev[i];
+        if (e.kind == 0) snprintf(b, sizeof b, "[ft] P %.1f ix %u %s type %u %s", T(e.t1), e.a[0], e.a[2] == 1 ? wwsjob_module_label(e.a[1]) : "-", e.a[2], e.main ? "main" : "other");
+        else snprintf(b, sizeof b, "[ft] W %s %.1f %.1f target %u next %u unclaimed %u running %u done %u later %u %s", e.kind == 1 ? "list" : "drain", T(e.t0), T(e.t1),
+                      e.a[0], e.a[1], e.a[2], e.a[3], e.a[4], e.a[5], e.main ? "main" : "other");
+        s += b; s += " lr";
+        for (int k = 0; k < 5 && e.lr[k]; k++) { snprintf(b, sizeof b, " %08X", e.lr[k]); s += b; }
+        s += "\n";
+    }
+    for (int i = 0; i < f.nj; i++) {
+        const FtJob& j = f.job[i];
+        if (j.v[4] == 1) snprintf(b, sizeof b, "[ft] B %u %.1f\n", j.ix, T(j.v[0]));
+        else snprintf(b, sizeof b, "[ft] J %u %s %lld %.1f %.1f %.1f\n", j.ix, j.v[4] ? wwsjob_module_label((uint32_t)j.v[4]) : "?", j.v[3], T(j.v[0]), T(j.v[1]), T(j.v[2]));
+        s += b;
+    }
+    s += "[ft] end\n";
+    fwrite(s.data(), 1, s.size(), stderr);
+    f.state = 0;
+    return 0;
+}
+/* ---- HS_HK_TRACE=<ms> (measures only, off by default; needs HS_FRAME_TRACE): whenever HS_FRAME_TRACE starts a traced frame, the
+ * event trace of ps3_ftrace.h (Havok tasks and their reservation spins, the wake delay, main's world step, job loop and system calls)
+ * records for <ms> milliseconds and is written out as "[hkt]" lines. A thread of its own opens, closes and writes: a dump on a game
+ * thread froze flight 107 for 1.4 s. Between windows the trace reads as off, so its hooks cost one load. Not together with PS3_FTRACE.
+ * Lines: kind who a b t0 t1, us from the window's start (the kinds: ps3_ftrace.h, 21-27 at their hooks). */
+std::atomic<int> g_hkt_go{0};
+unsigned g_hkt_frame = 0; uint64_t g_hkt_req = 0;
+int hkt_ms() { static const int v = [] { const char* e = std::getenv("HS_HK_TRACE"); const int n = e ? std::atoi(e) : 0; return n > 0 && !std::getenv("PS3_FTRACE") ? (n > 500 ? 500 : n) : 0; }(); return v; }
+DWORD WINAPI hkt_thread(LPVOID) {
+    ps3_thread_name("hk trace");                          /* named: the PS5 keeps named threads off main's and the mixer's cores */
+    ps3_ft_state* s = &g_ps3_ft;
+    (void)ps3_ft_on();                                    /* PS3_FTRACE is not set: this settles the state at 3, off */
+    const uint32_t cap = 32768;
+    s->buf = (ps3_ft_rec*)calloc(cap, sizeof(ps3_ft_rec));
+    if (!s->buf) { fprintf(stderr, "[hkt] no memory\n"); return 0; }
+    s->cap = cap; s->min = 2000; s->merge = 300000; s->trig_len = 0; s->dumped = 1; s->start = 0; s->end = ~0ull;   /* end: a span never triggers the dump */
+    fprintf(stderr, "[hkt] HS_HK_TRACE: %d ms with each traced frame\n", hkt_ms());
+    for (;;) {
+        if (!g_hkt_go.exchange(0)) { Sleep(1); continue; }
+        memset(s->us, 0, sizeof s->us);
+        s->n = 0; s->dropped = 0; s->base = ps3_ft_now(); s->start = s->base;
+        __atomic_store_n(&s->on, 2, __ATOMIC_RELEASE);
+        Sleep((DWORD)hkt_ms());
+        __atomic_store_n(&s->on, 3, __ATOMIC_RELEASE);
+        const uint64_t t1 = ps3_ft_now();
+        Sleep(20);                                        /* a writer that had already claimed its slot fills it */
+        const uint32_t n = s->n < cap ? s->n : cap;
+        std::string o; char b[160];
+        snprintf(b, sizeof b, "[hkt] frame %u: %.1f us, %u spans, %u dropped; opened %.1f us after the traced frame began\n", g_hkt_frame, (double)(t1 - s->base) / 1e3, n, s->dropped, (double)(s->base - g_hkt_req) / 1e3); o += b;
+        for (uint32_t i = 0; i < n; i++) {
+            const ps3_ft_rec& r = s->buf[i];
+            if (!r.kind || r.kind == 20 || r.kind == PS3_FT_SPU_BUSY || r.kind == PS3_FT_SPU_WAIT || r.kind == PS3_FT_HLE) continue;   /* the job workers: HS_FRAME_TRACE has them */
+            snprintf(b, sizeof b, "[hkt] %u %u %x %x %.1f %.1f\n", r.kind, r.who, r.a, r.b, ((double)r.t0 - (double)s->base) / 1e3, ((double)r.t1 - (double)s->base) / 1e3); o += b;
+        }
+        o += "[hkt] end\n";
+        fwrite(o.data(), 1, o.size(), stderr);
+        memset(s->buf, 0, (size_t)n * sizeof(ps3_ft_rec));
+    }
+}
+void hkt_open(unsigned frame) {
+    if (!hkt_ms()) return;
+    static std::atomic<int> once{0};
+    if (!once.exchange(1)) { HANDLE h = CreateThread(nullptr, 1u << 20, hkt_thread, nullptr, 0, nullptr); if (h) CloseHandle(h); }
+    g_hkt_frame = frame; g_hkt_req = ps3_ft_now(); g_hkt_go = 1;
+}
+
+/* a push is about to happen: was the list reset since the last one? then the frame before is over and a new one starts */
+void ft_before_push(ppu_context* ctx) {
+    const uint32_t list = be32((uint32_t)ctx->gpr[4] + 4);
+    if (!list || list >= 0xF0000000u) return;
+    FtList* l = ft_list(list); if (!l) return;
+    const uint32_t pushed = be16(list + 0x10);
+    if (pushed >= l->last && pushed) { l->last = pushed; return; }
+    if (pushed == 0 && l->last == 0) return;          /* another push of the same moment has done this */
+    const uint32_t end = l->last + 64; l->last = pushed;
+    const long long t = now_ticks();
+    if (FtFrame* f = l->cur.exchange(nullptr)) {
+        g_ft_live--; f->t1 = t; f->nj = 0; f->end = end;
+        for (uint32_t i = end > 1024 ? end - 1024 : 0; i < end && f->nj < 1024; i++) {
+            FtJob& j = f->job[f->nj];
+            if (wwsjob_waitsplit_rec(list, i, j.v) && j.v[0] >= f->t0) { j.ix = i; f->nj++; }
+        }
+        f->copy = now_ticks() - t; f->state = 2;
+        HANDLE h = CreateThread(nullptr, 1u << 20, ft_write, f, 0, nullptr);
+        if (h) CloseHandle(h); else f->state = 0;
+    }
+    static const int nf = [] { const char* e = std::getenv("HS_FRAME_TRACE_N"); const int n = e ? std::atoi(e) : 1; return n < 1 ? 1 : n > 5 ? 5 : n; }();
+    if (t >= l->next) { if (l->next) l->left = nf; l->next = t + ft_secs() * g_freq.QuadPart; }
+    if (l->left <= 0) return;
+    l->left--;
+    for (auto& f : g_ftf) {
+        int z = 0; if (!f.state.compare_exchange_strong(z, 1)) continue;
+        f.n = 0; f.nj = 0; f.t0 = now_ticks(); f.list = list; f.frame = ppu_boot_frames_presented(); f.quick[0] = f.quick[1] = 0;
+        l->cur = &f; g_ft_live++;
+        hkt_open(f.frame);
+        return;
+    }
+}
+void ft_after_push(ppu_context* ctx) {
+    const uint32_t list = be32((uint32_t)ctx->gpr[4] + 4);
+    FtList* l = ft_list(list); FtFrame* f = l ? l->cur.load() : nullptr; if (!f) return;
+    const int i = f->n++; if (i >= 700) return;
+    FtEv& e = f->ev[i]; const uint32_t hi = (uint32_t)(ctx->gpr[5] >> 32), ea = (uint32_t)ctx->gpr[5];
+    e.t0 = e.t1 = now_ticks(); e.kind = 0; e.main = GetCurrentThreadId() == g_ft_main;
+    e.a[0] = ((uint32_t)ctx->gpr[10] & 0xFFFF) - 1; e.a[2] = hi & 0xFFFF; e.a[1] = 0;
+    if (e.a[2] == 1) { const uint32_t m = job_module(ea, hi >> 16); e.a[1] = m && m < 0xF0000000u ? be32(m) : 0; }
+    ft_chain(ctx, e.lr);
+}
+/* the animation lists come through func_00B45E04, which pushes by its own copy of the push code: hs_animsplit.cpp tells of those.
+ * `ctx` as at func_00B45E04's entry (r3 = record; `owner` = the list object: r5, or the batch in r4); the handle it leaves in the record holds index + 1 */
+void ft_anim_push(ppu_context* ctx, uint32_t rec, uint32_t owner, int after) {
+    if (!after) { const uint64_t r4 = ctx->gpr[4]; ctx->gpr[4] = owner; ft_before_push(ctx); ctx->gpr[4] = r4; return; }
+    const uint32_t list = be32(owner + 4);
+    FtList* l = ft_list(list); FtFrame* f = l ? l->cur.load() : nullptr; if (!f) return;
+    const int i = f->n++; if (i >= 700) return;
+    FtEv& e = f->ev[i];
+    e.t0 = e.t1 = now_ticks(); e.kind = 0; e.main = GetCurrentThreadId() == g_ft_main;
+    e.a[0] = (uint32_t)be16(rec + 0x160) - 1; e.a[2] = 1; e.a[1] = 0x42D88E02u;
+    ft_chain(ctx, e.lr);
+}
+thread_local FtEv t_ft; thread_local bool t_ft_on = false; thread_local uint32_t t_ft_list = 0;
+void ft_wait(int which, int after, ppu_context* ctx) {
+    if (!after) {
+        t_ft_on = false;
+        g_ft_main = GetCurrentThreadId();                 /* (both waits are the main thread's; the log's "other" would show if not) */
+        if (!g_ft_live.load()) return;
+        const uint32_t list = be32((uint32_t)ctx->gpr[3] + 4);
+        FtList* l = ft_list(list); FtFrame* f = l ? l->cur.load() : nullptr; if (!f) return;
+        uint32_t end = be16(list + 0x10); while (end < 0x10000u && be16(list + 0x20 + 8 * end + 2) != 0) end++;
+        const uint32_t target = which ? end : (uint32_t)ctx->gpr[4], next = be16(list + 0x12);
+        t_ft.kind = which ? 2 : 1; t_ft.t0 = now_ticks(); t_ft.main = true;
+        uint32_t run = 0, done = 0, un = 0; long long v[5];
+        for (uint32_t i = target > 1024 ? target - 1024 : 0; i < target; i++) {
+            if (i >= next) { if (be16(list + 0x20 + 8 * i + 2) == 1) un++; }
+            else if (wwsjob_waitsplit_rec(list, i, v) && v[0] >= f->t0 && v[4] != 1) { if (v[2]) done++; else run++; }
+        }
+        t_ft.a[0] = target; t_ft.a[1] = next; t_ft.a[2] = un; t_ft.a[3] = run; t_ft.a[4] = done; t_ft.a[5] = end > (target > next ? target : next) ? end - (target > next ? target : next) : 0;
+        ft_chain(ctx, t_ft.lr); t_ft_list = list; t_ft_on = true;
+        return;
+    }
+    if (!t_ft_on) return;
+    t_ft_on = false; t_ft.t1 = now_ticks();
+    FtList* l = ft_list(t_ft_list); FtFrame* f = l ? l->cur.load() : nullptr; if (!f) return;
+    if (!t_ft.a[2] && !t_ft.a[3]) { f->quick[t_ft.kind - 1]++; return; }
+    const int i = f->n++; if (i < 700) f->ev[i] = t_ft;
 }
 
 /* ---- job-list waits ---- */
@@ -383,6 +637,7 @@ thread_local uint16_t t_lanes[7]; thread_local uint32_t t_target;
  * Unclaimed jobs with idle lanes = the workers were not there to take them
  * (hand-off latency); all lanes busy = SPU throughput. Every 2 s, [jobstate]. */
 thread_local int t_bucket = -1;
+thread_local uint32_t t_ws_list = 0, t_ws_target = 0; /* WWSJOB_WAITSPLIT: the list and the first index the wait is not for */
 std::atomic<long long> g_bk_ticks[2][7][4], g_bk_n[2][7][4];
 int job_state_bucket(uint32_t handle) {
     const uint32_t list = be32(handle + 4);
@@ -437,8 +692,28 @@ struct AnimWait { std::atomic<long long> n_before{0}, wait_before{0}, n_after{0}
                   stage{0}, run{0}, tail{0}, h[5]; };
 AnimWait g_aw;
 std::atomic<int> g_lane_dumps{0};
+void wait_report(double sec, int level);
 void wait_hook(int which, int after, ppu_context* ctx, int level) {
     if (!after) {
+        if (wwsjob_helpers_on()) {                    /* WWSJOB_HELPERS_AB: each turn's figures by themselves */
+            wwsjob_helpers_turn();
+            static std::atomic<int> s_ep{0};
+            const int ep = wwsjob_helpers_epoch(); int was = s_ep.load();
+            if (ep != was && s_ep.compare_exchange_strong(was, ep)) {
+                const long long t = now_ticks(), last = g_wait_last.exchange(t);
+                if (last && t > last) { fprintf(stderr, "[jobwait] end of a helper turn, %.2f s:\n", double(t - last) / g_freq.QuadPart); wait_report(double(t - last) / g_freq.QuadPart, level); }
+            }
+        }
+        if (level >= 3) { g_cc_on = true; core_look(0); }
+        t_ws_list = 0;
+        if (level >= 3 && wwsjob_waitsplit_on()) {
+            const uint32_t list = be32((uint32_t)ctx->gpr[3] + 4);
+            uint32_t end = (uint32_t)ctx->gpr[4];
+            if (list && list < 0xF0000000u) {
+                if (which == 1) { end = be16(list + 0x10); while (end < 0x10000u && be16(list + 0x20 + 8 * end + 2) != 0) end++; }
+                t_ws_list = list; t_ws_target = end;
+            }
+        }
         t_wait_t0 = now_ticks();
         if (level >= 3) { t_bucket = job_state_bucket((uint32_t)ctx->gpr[3]); job_state_who((uint32_t)ctx->gpr[3], t_bucket); }
         if (level >= 2 && which == 0) {
@@ -449,6 +724,7 @@ void wait_hook(int which, int after, ppu_context* ctx, int level) {
         return;
     }
     const long long t = now_ticks(), dt = t - t_wait_t0;
+    if (t_ws_list && dt * 1000000 / g_freq.QuadPart > 2) wwsjob_waitsplit_wait(which, t_ws_list, t_ws_target, t_wait_t0, t);
     static const long long lanes_after = [] { const char* e = std::getenv("HS_LANES_AFTER"); return e ? std::atoll(e) : 0LL; }();
     static const long long t_start = now_ticks();
     if (level >= 2 && which == 0 && dt * 1000000 / g_freq.QuadPart > 300 &&
@@ -516,7 +792,19 @@ void wait_hook(int which, int after, ppu_context* ctx, int level) {
     long long last = g_wait_last.load();
     if (!last) { g_wait_last = t; return; }
     if (t - last < 2 * g_freq.QuadPart || !g_wait_last.compare_exchange_strong(last, t)) return;
-    const double sec = double(t - last) / g_freq.QuadPart;
+    wait_report(double(t - last) / g_freq.QuadPart, level);
+}
+void wait_report(double sec, int level) {
+    if (level >= 3) wwsjob_waitsplit_report(sec);
+    if (level >= 3) {
+        char line[400]; int n = snprintf(line, sizeof line, "[jobcores] mean cores with 0/1/2 siblings in a job, helping threads in one:");
+        for (int w = 0; w < 2; w++) {
+            long long v[5]; for (int i = 0; i < 5; i++) v[i] = g_cc[w][i].exchange(0);
+            if (v[0]) n += snprintf(line + n, sizeof line - n, " %s %.2f/%.2f/%.2f, %.2f (%lld looks);", w ? "while waiting" : "as a wait begins",
+                                    (double)v[1] / v[0], (double)v[2] / v[0], (double)v[3] / v[0], (double)v[4] / v[0], v[0]);
+        }
+        fprintf(stderr, "%s\n", line);
+    }
     for (int w = 0; w < 2; w++) {
         WaitAcc& b = g_wait[w];
         const long long c = b.calls.exchange(0), wt = b.waited.exchange(0), tk = b.ticks.exchange(0);
@@ -1879,6 +2167,7 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
     }
     switch (addr) {
     case 0x00CAE0E8u: {
+        if (ft_secs()) ft_wait(0, after, ctx);
         static const int pause = flag("HS_JOBWAIT_PAUSE");
         if (prof) wait_hook(0, after, ctx, prof_level);
         if (pause && !after) jobwait_pause(ctx);
@@ -1887,6 +2176,7 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
         break;
     }
     case 0x00CAE13Cu:
+        if (ft_secs()) ft_wait(1, after, ctx);
         if (prof) wait_hook(1, after, ctx, prof_level);
         /* the drain wait is for every job of the list: help until none is left to claim, then it spins for the running ones */
         if (!after) {
@@ -1895,7 +2185,13 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
             else if (mj) while (wwsjob_native_help(be32((uint32_t)ctx->gpr[3] + 4), 0x10000u)) { }
         }
         break;
-    case 0x00CAE364u: if (obs && !after) obs_publish(ctx, 0); break;
+    case 0x00CAE364u: if (ft_secs()) { if (!after) ft_before_push(ctx); else if (g_ft_live.load()) ft_after_push(ctx); }
+        if (obs && !after) obs_publish(ctx, 0); break;
     case 0x00CAE3ECu: if (obs && !after) obs_publish(ctx, 1); break;
     }
 }
+
+extern "C" void hs_main_group_set(const ppu_context* ctx, uint32_t handle, uint32_t limit) { g_mg = { ctx, handle, limit }; }
+/* HS_FRAME_TRACE: a job pushed by func_00B45E04 (port/ext/hs_animsplit.cpp calls this around it) */
+extern "C" int hs_ft_on(void) { return ft_secs() > 0; }
+extern "C" void hs_ft_anim_push(ppu_context* ctx, uint32_t rec, uint32_t owner, int after) { ft_anim_push(ctx, rec, owner, after); }

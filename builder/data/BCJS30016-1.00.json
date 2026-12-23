@@ -240,7 +240,10 @@
    "HS_FLAGS_NATIVE_TREES": "ON",
    "HS_FLAGS_NATIVE_DEFAULT": "0",
    "HS_ARMY_NATIVE_TREES": "ON",
-   "HS_BREN_NATIVE_TREES": "ON"
+   "HS_BREN_NATIVE_TREES": "ON",
+   "HS_PHYS_NT_IDLE": "ON",
+   "HS_ANIM_NT_IDLE": "D7E0",
+   "HS_NO_SLP": "hs_nt_spu_[0-9a-f]+_i[0-9]+;hs_anim_nt/nt_idle;jobmod_f5715cfdd695_e8068/nt_tree"
   }
  },
  "base_version": "BCUS98132-1.00.json"

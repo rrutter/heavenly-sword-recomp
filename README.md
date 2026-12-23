@@ -34,22 +34,24 @@ Frames per second in play, the PS5 and Windows versions against the game on a re
 | Level | Average | Worst 30 s | Real PS3 average | Real PS3 worst 30 s |
 | --- | --- | --- | --- | --- |
 | **PS5** | | | | |
-| Prologue, army battle | 32.0 | 31.8 | 21.0 | 21.0 |
+| Prologue, army battle (from the next release, 0.1.12) | 32.7 | 32.3 | 21.0 | 21.0 |
 | 1-3 Dawn Siege | 31.1 | 28.7 | 20.7 | 19.9 |
 | 1-4 The Escape | about 50 | 38.1 | 28.8 | 24.3 |
 | 2-2, the big fight | 42.8 | 37.6 | 26.2 | 24.2 |
 | 2-4 Flying Fox | 36.4 | 28.6 | 28.5 | 24.4 |
 | 2-10 Shen's escape | 39.0 | 33.5 | 26.8 | 24.2 |
-| 5-1 Bohan's Army, cannon battle | 28.0 | 26.5 | 19.3 | 16.8 |
+| 5-1 Bohan's Army, cannon battle (from the next release, 0.1.12) | 28.9 | 25.0 | 19.3 | 16.8 |
 | Final boss, first part | 31.2 | 28.3 | 25.8 | 21.8 |
 | Final boss, middle part | 60 | 59.8 | 24.2 | 20.3 |
 | Final boss, last part | 29.6 | 26.7 | 24.9 | 21.5 |
 | **Windows PC** (Ryzen 9 9950X, RTX 5090) | | | | |
 | Prologue, army battle | 58.7 | 58.6 | 21.0 | 21.0 |
 
-How to read it: each PS5 row is one run played by hand between 8 and 22 December 2026, read from a
-log that writes the frame rate every second, so expect a frame or so of difference from run to
-run. The rows come from different test builds of those two weeks. The Windows row is a scripted run of
+How to read it: each PS5 row is one run played by hand between 8 and 23 December 2026 (5-1 is the mean of
+two fights), read from a log that writes the frame rate every second, so expect a frame or so of difference
+from run to run. The rows come from different test builds of those two weeks. In 5-1 the average is up
+(it was 28.0) but the worst 30 seconds are not (one earlier fight had 26.5): late in that battle the physics of
+the wreckage decides, and it differs from fight to fight. The Windows row is a scripted run of
 the 0.1.8 build on 21 December. The game on the PS3 limits itself to 30 in play; the PS5 and Windows
 versions go up to 60, the most the game is made to show. The PS3 is a real console with the disc
 version 1.00 and a small frame logger.
@@ -71,8 +73,8 @@ still open, and [performance dead ends](docs/PERFORMANCE_DEAD_ENDS.md) the ones 
 
 - **Finished once, on the PS5**: the final boss fell on 13 December 2026, in a game played from
   the start on this version.
-- **Seven levels on the PC for each speed change**: 1-1, the prologue battle, 1-3, 1-4, the 2-2
-  map, the Roach fight and Flying Fox run unattended, most of them replaying recorded play. A
+- **Eight levels on the PC for each speed change**: 1-1, the prologue battle, 1-3, 1-4, the 2-2
+  map, the Roach fight, Flying Fox and the first Raven King battle run unattended, most of them replaying recorded play. A
   change is kept only if they run their full length with no crash and no difference.
 - **Checked against the original code**: the fast hand-written parts have a mode that runs the
   game's own code beside them and compares the results bit for bit. Before they were switched on,

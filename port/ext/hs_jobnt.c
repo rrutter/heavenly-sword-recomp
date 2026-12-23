@@ -525,9 +525,15 @@ u128 hs_clip_5518_kcheck(spu_context* ctx, u128 r0, u128 r1, u128 r3, u128 r4, u
 #endif
 
 /* run the tree; on return the function is done (ctx->pc = ret) or the caller's drain goes on in the lift */
+#ifdef HS_ANIM_PLACE_LIST
+#  include "hs_anim_place.h"
+#endif
+#ifndef JN_CALL
+#  define JN_CALL(ctx, nat, addr) nat(ctx)
+#endif
 static void run(spu_context* ctx, int (*nat)(spu_context*), unsigned addr, uint32_t ret)
 {
-    const int rc = nat(ctx);
+    const int rc = JN_CALL(ctx, nat, addr);
     if (rc == 0) { ctx->pc = ret; __atomic_fetch_add(&g_native, 1, __ATOMIC_RELAXED); return; }
     if (rc == 1) {
         const unsigned long long n = __atomic_add_fetch(&g_bail_root, 1, __ATOMIC_RELAXED);

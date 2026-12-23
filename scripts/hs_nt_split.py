@@ -3,6 +3,10 @@
 
     hs_nt_split.py <hs_nt_X.c> <N>   -> writes <hs_nt_X>_p00.c .. _p<N-1>.c and <hs_nt_X>_tab.c,
                                         prints the written paths (one per line)
+    hs_nt_split.py <hs_nt_X.c> <N> --idle   -> the functions that only HS_PHYS_NATIVE=2 runs (not pure: 0 in
+                                        the table's last column) go into files of their own, _i00.c ..: half
+                                        of the functions, four fifths of the lines and every giant one, so
+                                        nearly all of the compile time, for code the default mode never runs
 
 The trees are independent functions (none calls another), so each part gets the
 shared prelude (includes, helpers, macros) and a share of the functions, balanced
@@ -43,20 +47,25 @@ def main():
             blocks.append(cur)
             decls.append((DECL.match(l).group(1), FUNC.match(body[i + 1]).group(1)))
         cur.append(re.sub(r"^static int (nt_\w+)\(", r"int \1(", l))
-    parts = [[] for _ in range(n)]
-    sizes = [0] * n
-    for b in sorted(blocks, key=len, reverse=True):
-        k = sizes.index(min(sizes))
-        parts[k].extend(b)
-        sizes[k] += len(b)
+    idle = set()
+    if "--idle" in sys.argv[3:]:
+        pure = dict(re.findall(r"\b(nt_\w+), 0x[0-9A-Fa-f]+u, (\d) \}", "\n".join(tail)))
+        idle = {nf for _, nf in decls if pure[nf] == "0"}
     base = src[:-2] if src.endswith(".c") else src
     out = []
-    for k in range(n):
-        if not parts[k]:
-            continue
-        p = "%s_p%02d.c" % (base, k)
-        write_if_changed(p, "\n".join(prelude + parts[k]) + "\n")
-        out.append(p)
+    for letter, group in (("p", [b for b, d in zip(blocks, decls) if d[1] not in idle]), ("i", [b for b, d in zip(blocks, decls) if d[1] in idle])):
+        parts = [[] for _ in range(n)]
+        sizes = [0] * n
+        for b in sorted(group, key=len, reverse=True):
+            k = sizes.index(min(sizes))
+            parts[k].extend(b)
+            sizes[k] += len(b)
+        for k in range(n):
+            if not parts[k]:
+                continue
+            p = "%s_%s%02d.c" % (base, letter, k)
+            write_if_changed(p, "\n".join(prelude + parts[k]) + "\n")
+            out.append(p)
     p = base + "_tab.c"
     head = [l for l in prelude if l.startswith("#include")]
     write_if_changed(p, "\n".join(

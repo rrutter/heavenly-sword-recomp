@@ -310,6 +310,13 @@ ${ferr}")
         set(_nt_args "")
     endif()
     set(HS_PHYS_NT_SPLIT 16 CACHE STRING "Parts per native-tree file (0 = one file)")
+    # HS_PHYS_NT_IDLE: the trees that only HS_PHYS_NATIVE=2 runs in parts of their own (_i00.c ..), so that
+    # HS_NO_SLP can name them and the ones that do run keep every optimizer step.
+    option(HS_PHYS_NT_IDLE "Native trees the default mode does not run go into files of their own" OFF)
+    set(_nt_idle "")
+    if(HS_PHYS_NT_IDLE)
+        set(_nt_idle --idle)
+    endif()
     set(_pv_native_srcs "")
     if(HS_PHYS_VERIFY_HOOKS)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
@@ -329,7 +336,7 @@ ${ferr}")
                         # Split into parts that compile in parallel (scripts/hs_nt_split.py):
                         # one 8 MB translation unit took clang over an hour. HS_PHYS_NT_SPLIT=0: whole.
                         if(HS_PHYS_NT_SPLIT GREATER 0)
-                            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/hs_nt_split.py" "${CMAKE_BINARY_DIR}/hs_nt_${pre}.c" ${HS_PHYS_NT_SPLIT}
+                            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/hs_nt_split.py" "${CMAKE_BINARY_DIR}/hs_nt_${pre}.c" ${HS_PHYS_NT_SPLIT} ${_nt_idle}
                                             RESULT_VARIABLE src_rc OUTPUT_VARIABLE sout ERROR_VARIABLE serr)
                             if(NOT src_rc EQUAL 0)
                                 message(FATAL_ERROR "hs_nt_split.py failed: ${sout} ${serr}")
@@ -628,6 +635,33 @@ if(APPLE)
     target_link_libraries(${PROJECT_NAME}_window PRIVATE
         "-framework AppKit" "-framework Metal" "-framework QuartzCore" "-framework IOSurface")
     install(TARGETS ${PROJECT_NAME}_window RUNTIME DESTINATION bin)
+endif()
+
+# HS_NO_SLP: sources built without clang's SLP vectorizer, a ;-list of regular expressions on the source's path (without .c).
+# The native SPU call trees are vector code already, and in their giant functions that one step takes nearly all of the
+# compile time: hs_nt_spu_71a901c9_p00.c on the PS5's clang 6547 s with it, 147 s without (docs/ps5_build_time_2026-12-23.md).
+# The same results, but not the same speed: on 2-2 the Havok trees that run took 6% longer without it (small hot ones up to
+# 34%), the animation job's 5 to 7%. So name only trees that the build does not run (HS_PHYS_NT_IDLE, HS_ANIM_NT_IDLE).
+# Empty = none (as before).
+set(HS_NO_SLP "" CACHE STRING "Sources (regular expressions) built with -fno-slp-vectorize")
+if(HS_NO_SLP AND NOT (MSVC AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang"))
+    get_target_property(_ns_srcs ${PROJECT_NAME} SOURCES)
+    list(REMOVE_DUPLICATES _ns_srcs)
+    set(_ns_n 0)
+    foreach(_ns_s IN LISTS _ns_srcs)
+        foreach(_ns_p IN LISTS HS_NO_SLP)
+            if(_ns_s MATCHES "${_ns_p}\\.c$")
+                if(MSVC)
+                    set_property(SOURCE "${_ns_s}" APPEND PROPERTY COMPILE_OPTIONS "/clang:-fno-slp-vectorize")
+                else()
+                    set_property(SOURCE "${_ns_s}" APPEND PROPERTY COMPILE_OPTIONS "-fno-slp-vectorize")
+                endif()
+                math(EXPR _ns_n "${_ns_n} + 1")
+                break()
+            endif()
+        endforeach()
+    endforeach()
+    message(STATUS "HS_NO_SLP: ${_ns_n} sources without the SLP vectorizer")
 endif()
 
 # scripts/keep_mtime.py, second half (see ps3recomp_generate_spu above): must stay the last thing here.

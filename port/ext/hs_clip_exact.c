@@ -47,6 +47,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #if defined(__x86_64__) || defined(_M_X64)
 #  include <x86intrin.h>
 #endif
@@ -69,6 +70,35 @@ static void at_exit(void)
         fprintf(stderr, "[clip-exact] exact tree: %llu jobs, %.0f TSC ticks a job\n", g_x_runs, (double)g_x_tsc / g_x_runs);
 }
 
+/* hs_clip_ffix.h: an estimate of 1/0 or 1/sqrt(0), out of the host's range, becomes +-2^125 */
+static int g_fi_on = 1, g_fi_ab, g_fi_last = -1;
+static unsigned long long g_fi_hits[2];                          /* [1] clamped, [0] left as they were */
+u128 hs_clip_fi_big(u128 r)
+{
+    const int on = __atomic_load_n(&g_fi_on, __ATOMIC_RELAXED);
+    const unsigned long long n = __atomic_add_fetch(&g_fi_hits[on], 1, __ATOMIC_RELAXED);
+    if (n <= 2 || (n & (n - 1)) == 0)
+        fprintf(stderr, "[clip-fi] so far: %llu estimates of 1/0 clamped, %llu left\n",
+                __atomic_load_n(&g_fi_hits[1], __ATOMIC_RELAXED), __atomic_load_n(&g_fi_hits[0], __ATOMIC_RELAXED));
+    if (on)
+        for (int i = 0; i < 4; i++)
+            if ((r._u32[i] & 0x7FFFFFFFu) > 0x7E000000u) r._u32[i] = (r._u32[i] & 0x80000000u) | 0x7E000000u;
+    return r;
+}
+static void fi_turn(void)                                        /* HS_CLIP_FI_FINITE_AB: once a job, at its cascade setup */
+{
+    struct timespec ts;
+#if defined(_WIN32)
+    timespec_get(&ts, TIME_UTC);
+#else
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
+    const int on = !((ts.tv_sec / g_fi_ab) & 1);
+    if (__atomic_exchange_n(&g_fi_last, on, __ATOMIC_RELAXED) == on) return;
+    __atomic_store_n(&g_fi_on, on, __ATOMIC_RELAXED);
+    fprintf(stderr, "[clip-fi] %s\n", on ? "on" : "off");
+}
+
 static int init(void)
 {
     const char* e = getenv("HS_CLIP_EXACT");
@@ -79,7 +109,10 @@ static int init(void)
         fprintf(stderr, "[clip-exact] SPU_FAST_FLOAT=%s: the interpreter's floats are the fast ones too, so the exact rerun is NOT exact\n", ff);
     { const char* b = getenv("HS_CLIP_EXACT_BOX"); g_box = b && *b == '0' ? 0 : b && *b == '2' ? 2 : 1; }   /* 2: count such jobs only (test) */
     { const char* t = getenv("HS_CLIP_EXACT_TIME"); g_box_time = hs_clip_exact_timing = t && *t == '1'; }
+    { const char* f = getenv("HS_CLIP_FI_FINITE"); if (f && *f == '0') __atomic_store_n(&g_fi_on, 0, __ATOMIC_RELAXED); }
+    { const char* f = getenv("HS_CLIP_FI_FINITE_AB"); g_fi_ab = f ? atoi(f) : 0; if (g_fi_ab < 0) g_fi_ab = 0; }
     if (__sync_bool_compare_and_swap(&g_mode, -1, m)) {
+        fprintf(stderr, "[clip-fi] 1/0 in the culling job stays a large number: %s\n", g_fi_ab ? "in turns" : g_fi_on ? "on" : "off");
         fprintf(stderr, "[clip-exact] HS_CLIP_EXACT=%d (culling job: shadow-cascade setup 0x4088 with exact SPU floats %s)\n", m,
                 m == 0 ? "never" : m == 1 ? "when its ranges are degenerate" : "always");
         atexit(at_exit);
@@ -149,6 +182,7 @@ int hs_clip_casc_need(const uint8_t* ls, uint32_t in)
 {
     int mode = g_mode;
     if (__builtin_expect(mode < 0, 0)) mode = init();
+    if (__builtin_expect(g_fi_ab, 0)) fi_turn();
     if (mode == 1) return degenerate(ls, in);
     return mode == 2;
 }
