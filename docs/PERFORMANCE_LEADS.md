@@ -46,24 +46,29 @@ waits, the render thread and small runtime costs.
   PS5. Animation and army jobs run 7 to 11% faster there.
 - Two helper threads that run jobs while the main thread waits (not yet in the public tree). Flight 208: +0.66 FPS, give or take 0.26. Flight 209:
   +0.14, give or take 0.36, so no clear gain. Both waits together fell by about 0.5 ms each time. Off by default.
+- Better use of those helpers (not yet in the public tree), each piece flown on its own. Smaller animation jobs, 6 soldiers instead of 12
+  (flight 210): both waits 0.28 ms shorter. Helpers and the main thread may take later animation jobs (flight 211): 0.23 and 0.45 ms
+  shorter. Helpers run cloth four at a time, like the workers (flight 212): the drain 0.38 ms shorter. None of these shows a clear FPS
+  gain by itself; one fight cannot resolve less than about 0.3 FPS.
 
 ## A. The job waits: 11 ms a frame
 
-### A1. Shorter jobs at the end of each batch
-- **Saw:** on the PS5 (flight 209), 70 to 81% of the list wait passes with nothing left to hand out. The main thread is
-  only waiting for jobs that are already running. There are about 8 such waits a frame, and each ends with 0.6 to 0.7 ms
-  of this, about the length of one animation job. More runners cannot shorten that; shorter jobs can.
-- **First step:** the animation lists are already cut into pieces of 12 soldiers (`HS_ANIM_SPLIT=12`). No other size
-  has been flown. Compare 12, 8 and 6.
-- **Dead if:** the last jobs get shorter but the wait does not.
-- **Guess:** up to +1 FPS.
+### A1. Cheaper animation jobs
+- **Corrected after flight 210.** This lead used to say that the jobs at the end of each batch are too long, so shorter ones would help.
+  We flew jobs of 6 soldiers against 12. The jobs got a third shorter, and the time spent waiting for the last running jobs fell from
+  5.3 to 3.5 ms a frame. But the time with jobs still queued grew from 1.1 to 3.0 ms. The wait itself hardly moved.
+- **Saw:** a full trace of single frames says why. The soldiers' jobs take 4.70 ms from first to last. The same work spread
+  perfectly over all eight runners would take 4.05. So better scheduling can win 0.65 ms at most. The rest is work.
+- **First step:** make the animation job itself cheaper. Its two hottest inner loops are already hand-written; profile what is left.
+- **Dead if:** what is left is as flat as the main thread.
 
 ### A2. A cheaper drain
 - **Saw:** flight 209 split the whole wait three ways. Of about 4 ms a frame, 2.2 to 2.4 pass with jobs still to take and
   all five workers full. About 0.7 pass behind a **barrier** (a marker that says "finish everything before this
   first") with workers free. The last 0.9 to 1.0 go on the last cloth jobs.
-- **First step:** make the jobs that fill it cheaper, army and cloth. A shorter army job has paid before (flight 151,
-  +0.5 FPS). Then find out which list sets the barrier, and what it protects.
+- **State:** the cloth part is done (flight 212, above). For the barrier: cloth, hair and face jobs stand behind one that only protects
+  the army's own jobs, so they could start early. That is built and clean on eight PC levels, not flown yet.
+- **Next step:** make the army jobs cheaper. A shorter army job has paid before (flight 151, +0.5 FPS).
 - **Dead if:** the army and cloth jobs have no waste left to cut without changing their results.
 
 ### A3. Start job lists earlier in the frame
@@ -75,9 +80,9 @@ waits, the render thread and small runtime costs.
 - **Guess:** the highest ceiling here, with low odds.
 
 ### A4. Let helper threads work ahead
-- **Saw:** 9 to 10 later animation jobs are still untaken as each wait ends (PS5, flight 209), while the helper threads stand still.
-- **State:** built (flight 210) and clean on seven PC levels, not yet in the public tree and not flown. No gain on the PC.
-- **Guess:** 0 to +0.8 FPS.
+- **Flown, flight 211.** Helpers may take animation jobs beyond the ones the main thread waits for, and the main thread may take any job of
+  the group it is waiting through. The list wait got 0.30 and 0.42 ms shorter, give or take 0.14 each. No FPS gain that shows.
+- What is left here is the 0.65 ms of A1.
 
 ### A5. Which jobs share a core?
 - **Saw:** an animation job takes 562 microseconds alone and 689 to 720 when the other half of its core is also
@@ -144,6 +149,7 @@ Worth +0.2 to +0.4 FPS each at best (guess). Bundle them.
 - **D1. The collision call chain in native code.** Guess: +0.5 to +1.5 FPS in that stretch.
 - **D2. What the physics SPU threads do while awake.** Only about a third of their awake time is certainly physics code. The
   rest is waiting or our own runtime, and the profile cannot tell which. Split the two before building anything.
+- In flight 212, the longest fight so far, the main thread's wait for physics grew from 4 to 67 ms a second between the start and the end.
 - Extra physics helper threads are a dead end (flight 199). The time moved into the wait.
 
 ## E. The audio core
