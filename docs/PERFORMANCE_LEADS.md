@@ -10,8 +10,8 @@ How to read it:
   is a correctness test: in our army battle the PC waits about 2.2 ms a frame on animation jobs, the PS5
   about 7 in its test level.
 - The yardstick is level 5-1, "Bohan's Army": one full fight with barrels and catapults, about five minutes.
-  A real PS3 averages 19.3 FPS there. The port, on December 23, 2026: 28.9 average, 25.0 in its worst
-  30 seconds (mean of two fights, flights 214 and 214b). On December 22: 28.0 and 26.5 (one fight, flight 207).
+  A real PS3 averages 19.3 FPS there. The port, on December 23, 2026: 29.1 average, 25.2 in its worst
+  30 seconds (mean of three fights, flights 214, 214b and 215). On December 22: 28.0 and 26.5 (one fight, flight 207).
 - **Gains marked "guess" are guesses.** Everything else is a measurement, or says what it is.
 - Names in backticks are the port's own switches. Not all of them exist in this repository.
 
@@ -154,16 +154,22 @@ Worth +0.2 to +0.4 FPS each at best (guess). Bundle them.
 - **Saw:** near the end of 5-1 a siege engine pushes through the field of wreckage. The physics step on the main thread
   grows from 2.0 to 8.0 ms: collision work from 0.15 to 3.6 ms, and the job queue with its wait from 0.7 to 3.6.
 - **How much it varies:** the main thread's physics wait after the first 200 seconds was 1.5 to 3.1 ms a frame over seven fights of
-  flights 208 to 214b. That decides most of the difference between two fights.
+  flights 208 to 214b (flight 215 was inside that range). That decides most of the difference between two fights.
 - **D1. The main thread's own collision work.** Mapped in flight 213: 2.3 ms a frame late in the fight, about 11 jobs a step against 2 early.
   It is flat: convex pairs 0.78 ms, the walk over child pairs 0.41, compound shapes 0.35, ground mesh 0.51. Our own helpers are only 0.15 of it.
   Guess: code 1.5 times as fast would save 0.4 ms a step. It needs a compare mode for main-thread code first.
-- **D2. The same collision job takes 0.22 ms on the main thread and about 1 ms on an emulated SPU.** Most of the SPU side is translated code.
+- **D2. The same collision job takes 0.22 ms on the main thread and about 1 ms on an emulated SPU.** About a third of it is our
+  runtime (calls between routines, transfers), a tenth is waiting, the rest is translated code. That code is flat: the largest real
+  routine has 3%, so one hand-written kernel would gain little.
   1.5 times as fast there would save up to 0.8 ms a step (model, not a forecast). The generated native trees we have are not the way: they lost
-  on the PS5 (see the dead ends) and were 10 to 14% slower on the PC on December 23. Hand-written kernels for the hottest loops are open.
+  on the PS5 (see the dead ends) and were 10 to 14% slower on the PC on December 23.
 - **D3. The solver's jobs run one after another.** Late in 5-1 five threads stand by while one works, 1.3 to 1.6 ms a step in flights 214 and
   214b (0.1 in flight 213, none early in a fight). It is Havok's own rule, so the PS3 does it too: a batch must end before the next is handed
-  out. More threads cannot help. Only faster solver code can, and nearly all of it is translated code today.
+  out. More threads cannot help, only faster solver code, and that is flat too. Our trace counts some working threads as idle, so take
+  the milliseconds as rough.
+- **D4. Collision tasks start late (new, flight 215).** Physics has five SPU places. When the collision phase begins, two to four of
+  them are still held by solver tasks with nothing left to do, which leave 0.6 to 0.8 ms later. 367 of 369 collision tasks started at the
+  moment one left. Guess: 0.2 to 0.35 ms a step late in the fight. First step: find out what those solver tasks wait for.
 - In flight 212, the longest fight so far, the main thread's wait for physics grew from 4 to 67 ms a second between the start and the end.
 - Extra physics helper threads are a dead end (flight 199). The time moved into the wait.
 
