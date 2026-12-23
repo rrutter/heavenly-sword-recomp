@@ -20,7 +20,7 @@ How to read it:
 - Every speed change must give exactly the same results as the code it replaces. It keeps the old path as a
   fallback and has a compare mode that runs both.
 - No frame caps, no "every other frame" updates, nothing that changes what the game computes. That belongs
-  to a possible remaster, not to this port.
+  to a possible remaster, not to this port: see [REMASTER_IDEAS.md](REMASTER_IDEAS.md).
 - Rules of thumb in 5-1, from past flights: 1 ms off the main thread's own work is about +0.75 FPS, 1 ms of job
   worker time about +0.15 to +0.2, and 1 ms off the render thread about +0.35 (from one flight only).
 
@@ -68,7 +68,8 @@ Three pieces of work, in this order. Each goes into this port only in a form tha
    of the render thread. Guess: up to +1.5 FPS early in the fight, little later on. Open: whether the PS5 driver allows it, how fast the
    CPU can still read that memory, and how to stop the game from overwriting it before the GPU has read it.
 3. **Cloth on the GPU.** About 11 ms of CPU time a frame, spread over several threads. Guess: +1.5 to +2 FPS. It belongs in this port only
-   if it is bit-identical, so the first question is whether the PS5's GPU rounds like the CPU. If not, it is an idea for a remaster.
+   if it is bit-identical, so the first question is whether the PS5's GPU rounds like the CPU. If not, it is one of the
+   [remaster ideas](REMASTER_IDEAS.md).
 
 ## A. The job waits: 11 ms a frame
 

@@ -68,6 +68,8 @@ blended frames, for fun.
 
 Want to help make it faster? [Performance leads](docs/PERFORMANCE_LEADS.md) lists the ideas that are
 still open, and [performance dead ends](docs/PERFORMANCE_DEAD_ENDS.md) the ones that did not work.
+Thinking about a fork? [Remaster ideas](docs/REMASTER_IDEAS.md) lists the ones this port will not take, because they change
+the game.
 
 ## Testing
 
