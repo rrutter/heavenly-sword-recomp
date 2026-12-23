@@ -1,5 +1,7 @@
 # Performance dead ends
 
+The ideas that are still open are in [PERFORMANCE_LEADS.md](PERFORMANCE_LEADS.md).
+
 Ideas we tried to make the port faster that failed, gave no measurable gain, or were dropped
 after a look. Written so the next developer can skip them, or retry one knowing what was
 different the first time.
@@ -31,7 +33,7 @@ fast a worker wakes up. Most of the dead ends below are some form of that lesson
 | Idea | What we did | Result (numbers) | Why it didn't help |
 |---|---|---|---|
 | **SPU jobs and the job system** | | | |
-| A sixth job worker / a sixth job lane | Tried three times: an extra lane, an extra SPURS worker on its own core (PC), and an extra SPURS worker in the prologue battle (flight 130) | -13% at first; PC main's wait 200 against 193 ms/s, FPS 69.3 against 68.3; PS5 prologue fight 25.4 against 26.5 FPS. Seven workers never reached gameplay | Main waits on the run time of the long jobs, not on worker count. The workers are about two thirds idle already. Do not add more lanes or runners |
+| A sixth job worker / a sixth job lane | Tried three times: an extra lane, an extra SPURS worker on its own core (PC), and an extra SPURS worker in the prologue battle (flight 130) | -13% at first; PC main's wait 200 against 193 ms/s, FPS 69.3 against 68.3; PS5 prologue fight 25.4 against 26.5 FPS. Seven workers never reached gameplay | Main waits on the run time of the long jobs, not on worker count. The workers are about two thirds idle already. **Correction (December 2026): the PS5 result is void.** Its profile shows the sixth worker asleep for the whole flight, so six workers were never tested there. The game's job list has room for exactly six runners, and the helping main thread uses the sixth place, so an extra SPURS worker is still not the way. Helper threads that share that place are: +0.66 +- 0.26 FPS with two of them (flight 208). See [the leads](PERFORMANCE_LEADS.md) |
 | Spinning job workers instead of sleeping | Workers busy-wait for new jobs | Neutral | Same reason: the wait is job run time, not wake-up time |
 | Main thread runs queued jobs while it waits (`HS_MAIN_JOBS=1`, `=2` also through the final drain) | Main becomes a sixth runner during its job waits (flights 137, 143, Dawn Siege) | No gain, twice; main found only 2 animation jobs to take in a whole flight | The jobs main waits for are already running on a lane; a sixth runner takes a sixth of a queue. **Caveat:** later, with the animation lists cut into pieces, the same switch gained +0.7 FPS in another level (there were then queued pieces to take) |
 | Run the waited-for job first | Looked at, not built | - | The game waits for every earlier job in the list, so jumping the queue ends nothing sooner |

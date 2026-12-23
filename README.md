@@ -64,6 +64,9 @@ Chasing a bigger number? Add `moarframes=true` (see [Meme mode](#meme-mode)): th
 about 3,150 FPS on that PC in chapter 2-2. The game itself still runs at 60 to 70; the rest are
 blended frames, for fun.
 
+Want to help make it faster? [Performance leads](docs/PERFORMANCE_LEADS.md) lists the ideas that are
+still open, and [performance dead ends](docs/PERFORMANCE_DEAD_ENDS.md) the ones that did not work.
+
 ## Testing
 
 - **Finished once, on the PS5**: the final boss fell on 13 December 2026, in a game played from
@@ -253,6 +256,7 @@ The same steps without the window: `python -I builder/hsbuild_cli.py build <your
 | `decryption/` | Submodule [hs-decrypt](https://github.com/rrutter/hs-decrypt): reads the game's encrypted program and disc images |
 | `ps3recomp/` | Submodule: our fork of [ps3recomp](https://github.com/sp00nznet/ps3recomp) (runtime, HLE libraries, Vulkan renderer) |
 | `ps5title/` | The PS5 program and its build files |
+| `docs/` | Performance: open leads and dead ends |
 | `scripts/` | Lift, generate and build scripts, `public_export.py` and `leakscan.py` |
 
 ## Licence
