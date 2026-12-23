@@ -188,8 +188,18 @@ mixer first gets much cheaper. Measure its longest block against its deadline fi
 
 ## G. Long-term
 
-All of Havok (the physics engine) native, and geometry, animation or cloth on the GPU. These are big reworks, and each needs its own way to
+All of Havok (the physics engine) native, and geometry or cloth on the GPU. These are big reworks, and each needs its own way to
 prove the results are the same.
+
+**The GPU has plenty of room.** Measured in 5-1 on the PS5 (flight 218, GPU time stamps): 1.9 to 2.0 ms a frame, about 5% busy. The
+render thread needs about 29 ms of CPU time for the same frame. So drawing less, or at a lower resolution, gains nothing here.
+
+- **Cloth** is the best candidate: about 11 ms of CPU time a frame, spread over several threads. Its result goes to the picture, to
+  its own next frame, and into one bounding box that the CPU reads. Open: who reads that box, and whether the PS5's GPU rounds like the CPU.
+- **Geometry**, read by the GPU straight from the game's memory: could be exact. The hard part is that the game may overwrite that memory
+  before the GPU has read it.
+- **Not animation, culling or the army jobs:** the CPU needs their results in the same frame.
+- Skinning of single vertices already runs on the GPU.
 
 ## How to bring a lead home
 
