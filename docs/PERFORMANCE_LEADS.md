@@ -60,18 +60,18 @@ Not yet in the public tree.
 - **Dead if:** the last jobs get shorter but the wait does not.
 - **Guess:** up to +1 FPS.
 
-### A2. What holds the army jobs back in the drain?
-- **Saw:** in flight 207, 2.6 of the drain's 4.0 ms passed with one to four of the five workers free and nine or
-  more jobs still in the list. Those jobs were there but nobody took them. The likely reason is a **barrier**,
-  a marker that says "finish everything before this first", with one or two long army jobs ahead of it. That
-  reason is a guess.
-- **First step:** log what the next entry in the list is while workers sit free.
-- **If it is a barrier:** the lever is the length of the last army jobs before it. A shorter army job has paid
-  before (flight 151, +0.5 FPS).
+### A2. What makes the drain last 5 ms?
+- **Saw:** in flight 207 the main thread drained the list in about three of every four frames, for about 5 ms each time. It is
+  just as long when four workers are free as it starts (5.1 ms) as when all five are busy (5.0).
+- **Not known yet:** what happens inside those 5 ms. Our older counters look only once, as the wait starts. Flight 209
+  carries a counter that splits the whole wait three ways: jobs free to take, jobs held behind a **barrier** (a marker that says
+  "finish everything before this first"), or nothing left but running jobs.
+- **First step:** read that split. If it is mostly the second or third, the lever is shorter army jobs. A shorter army job has
+  paid before (flight 151, +0.5 FPS).
 - **Dead if:** the army work cannot be cut any finer without changing its results.
 
 ### A3. Start job lists earlier in the frame
-- **Saw:** the workers are asleep for more than a third of the frame, yet all busy while the main thread waits.
+- **Saw:** the workers are asleep for more than a third of the frame, yet usually all busy when the main thread starts to wait.
 - **First step:** trace a few frames: every job handed in, taken and finished, and every wait. Does the game hand in a
   batch, wait, then hand in the next?
 - **Dead if:** the data a list reads is written right before the list is handed in.
