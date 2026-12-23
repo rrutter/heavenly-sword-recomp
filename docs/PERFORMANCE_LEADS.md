@@ -46,29 +46,27 @@ Not yet in the public tree.
 
 - Slow thread-local lookups taken out of the hot paths (flight 207): likely +0.8 to +1 FPS. Animation and
   army jobs run 7 to 11% faster.
-- Two helper threads that run jobs while the main thread waits (flight 208): +0.66 FPS, give or take 0.26.
-  Both waits together fell by 0.6 ms, in 50 of 51 comparisons. Off by default until a second fight agrees.
+- Two helper threads that run jobs while the main thread waits. Flight 208: +0.66 FPS, give or take 0.26. Flight 209:
+  +0.14, give or take 0.36, so no clear gain. Both waits together fell by about 0.5 ms each time. Off by default.
 
 ## A. The job waits: 11 ms a frame
 
 ### A1. Shorter jobs at the end of each batch
-- **Saw:** on the PC, 64 to 77% of the list wait passes with nothing left to hand out. The main thread is only
-  waiting for jobs that are already running. There are about 8 such waits a frame, and an animation job takes
-  about 0.6 ms on the PS5. More runners cannot shorten that; shorter jobs can.
+- **Saw:** on the PS5 (flight 209), 70 to 81% of the list wait passes with nothing left to hand out. The main thread is
+  only waiting for jobs that are already running. There are about 8 such waits a frame, and each ends with 0.6 to 0.7 ms
+  of this, about the length of one animation job. More runners cannot shorten that; shorter jobs can.
 - **First step:** the animation lists are already cut into pieces of 12 soldiers (`HS_ANIM_SPLIT=12`). No other size
   has been flown. Compare 12, 8 and 6.
 - **Dead if:** the last jobs get shorter but the wait does not.
 - **Guess:** up to +1 FPS.
 
-### A2. What makes the drain last 5 ms?
-- **Saw:** in flight 207 the main thread drained the list in about three of every four frames, for about 5 ms each time. It is
-  just as long when four workers are free as it starts (5.1 ms) as when all five are busy (5.0).
-- **Not known yet:** what happens inside those 5 ms. Our older counters look only once, as the wait starts. Flight 209
-  carries a counter that splits the whole wait three ways: jobs free to take, jobs held behind a **barrier** (a marker that says
-  "finish everything before this first"), or nothing left but running jobs.
-- **First step:** read that split. If it is mostly the second or third, the lever is shorter army jobs. A shorter army job has
-  paid before (flight 151, +0.5 FPS).
-- **Dead if:** the army work cannot be cut any finer without changing its results.
+### A2. A cheaper drain
+- **Saw:** flight 209 split the whole wait three ways. Of about 4 ms a frame, 2.2 to 2.4 pass with jobs still to take and
+  all five workers full. About 0.7 pass behind a **barrier** (a marker that says "finish everything before this
+  first") with workers free. The last 0.9 to 1.0 go on the last cloth jobs.
+- **First step:** make the jobs that fill it cheaper, army and cloth. A shorter army job has paid before (flight 151,
+  +0.5 FPS). Then find out which list sets the barrier, and what it protects.
+- **Dead if:** the army and cloth jobs have no waste left to cut without changing their results.
 
 ### A3. Start job lists earlier in the frame
 - **Saw:** the workers are asleep for more than a third of the frame, yet usually all busy when the main thread starts to wait.
@@ -79,8 +77,8 @@ Not yet in the public tree.
 - **Guess:** the highest ceiling here, with low odds.
 
 ### A4. Let helper threads work ahead
-- **Saw:** about 8 later animation jobs sit untaken behind each wait while the helper threads stand still.
-- **State:** built (flight 210), not yet in the public tree and not flown. No gain on the PC.
+- **Saw:** 9 to 10 later animation jobs are still untaken as each wait ends (PS5, flight 209), while the helper threads stand still.
+- **State:** built (flight 210) and clean on seven PC levels, not yet in the public tree and not flown. No gain on the PC.
 - **Guess:** 0 to +0.8 FPS.
 
 ### A5. Which jobs share a core?
