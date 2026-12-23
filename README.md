@@ -40,16 +40,16 @@ Frames per second in play, the PS5 and Windows versions against the game on a re
 | 2-2, the big fight | 42.8 | 37.6 | 26.2 | 24.2 |
 | 2-4 Flying Fox | 36.4 | 28.6 | 28.5 | 24.4 |
 | 2-10 Shen's escape | 39.0 | 33.5 | 26.8 | 24.2 |
-| 5-1 Bohan's Army, cannon battle | 27.5 | 24.0 | 19.3 | 16.8 |
+| 5-1 Bohan's Army, cannon battle | 28.0 | 26.5 | 19.3 | 16.8 |
 | Final boss, first part | 31.2 | 28.3 | 25.8 | 21.8 |
 | Final boss, middle part | 60 | 59.8 | 24.2 | 20.3 |
 | Final boss, last part | 29.6 | 26.7 | 24.9 | 21.5 |
 | **Windows PC** (Ryzen 9 9950X, RTX 5090) | | | | |
 | Prologue, army battle | 58.7 | 58.6 | 21.0 | 21.0 |
 
-How to read it: each PS5 row is one run played by hand between 8 and 17 December 2026, read from a
+How to read it: each PS5 row is one run played by hand between 8 and 22 December 2026, read from a
 log that writes the frame rate every second, so expect a frame or so of difference from run to
-run. The rows come from different test builds of that week. The Windows row is a scripted run of
+run. The rows come from different test builds of those two weeks. The Windows row is a scripted run of
 the 0.1.8 build on 21 December. The game on the PS3 limits itself to 30 in play; the PS5 and Windows
 versions go up to 60, the most the game is made to show. The PS3 is a real console with the disc
 version 1.00 and a small frame logger.

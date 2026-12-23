@@ -184,9 +184,9 @@ def main():
         if s["kind"] == "rd":
             m = re.match(r'NT_RD\((.*)\)$', e2); a = m.group(1)
             if is_const_load(k) or spec[0]: return "nt_rd(ls, %s)" % a
-            return "ak_ld(ls, %s, (int)(%s) - %d)" % (a, tv, stage(k))
+            return "ak_ld(&akh, ls, %s, (int)(%s) - %d)" % (a, tv, stage(k))
         if s["kind"] == "wr":
-            m = re.match(r'NT_WR\((.*), (\w+)\);$', e2); return "ak_st(ls, %s, %s, (int)(%s));" % (m.group(1), m.group(2), tv)
+            m = re.match(r'NT_WR\((.*), (\w+)\);$', e2); return "ak_st(&akh, ls, %s, %s, (int)(%s));" % (m.group(1), m.group(2), tv)
         return e2
     def rd_addr(k):        # the address operand of a load, as an expression
         e = inst[k]["s"]["expr"]; it = iter(inst[k]["deps"])
@@ -202,9 +202,9 @@ def main():
     tload = [k for k in call if k in T_LOADS]
     trest = [k for k in call if k not in T_LOADS and k != store_k]
     def store_addr(k):     # the address operand of the output store, as an expression
-        m = re.match(r'ak_st\(ls, (.*), (\w+), \(int\)\(.*\)\);$', expr(k)); return m.group(1)
+        m = re.match(r'ak_st\(&akh, ls, (.*), (\w+), \(int\)\(.*\)\);$', expr(k)); return m.group(1)
     def load_addr(k):
-        m = re.match(r'ak_ld\(ls, (.*), \(int\)\(.*\) - \d+\)$', expr(k)); return m.group(1)
+        m = re.match(r'ak_ld\(&akh, ls, (.*), \(int\)\(.*\) - \d+\)$', expr(k)); return m.group(1)
 
     def part_pre(): return [line(k) for k in pre]
     def part_lookup():
@@ -265,25 +265,27 @@ def main():
     w("static inline void nt_wr(uint8_t* ls, uint32_t a, u128 v) { a &= 0x3FFF0u; uint32_t x[4];\n"
       "    for (int i = 0; i < 4; i++) x[i] = __builtin_bswap32(v._u32[i]); memcpy(ls + a, x, 16); }")
     w("/* stores of the last two tracks, with the quad each one replaced: a load of track t at stage s sees exactly the stores of tracks < t-s */")
-    w("static AK_TLS uint32_t ak_sa[2]; static AK_TLS int ak_si[2]; static AK_TLS u128 ak_old[2]; static unsigned long long ak_alias;")
-    w("static inline u128 ak_ld(const uint8_t* ls, uint32_t a, int bound) {\n"
+    w("/* ak_hist: per kernel call, a local of hs_anim_k10ee8 (thread-locals before flight 204: on the PS5 each access was an emulated-TLS call, 2.5 M a second in 5-1) */")
+    w("typedef struct { uint32_t sa[2]; int si[2]; u128 old[2]; } ak_hist; static unsigned long long ak_alias;")
+    w("static inline u128 ak_ld(ak_hist* h, const uint8_t* ls, uint32_t a, int bound) {\n"
       "    a &= 0x3FFF0u;\n"
-      "    if (ak_si[1] >= bound && a == ak_sa[1]) { __atomic_add_fetch(&ak_alias, 1, __ATOMIC_RELAXED); return ak_old[1]; }\n"
-      "    if (ak_si[0] >= bound && a == ak_sa[0]) { __atomic_add_fetch(&ak_alias, 1, __ATOMIC_RELAXED); return ak_old[0]; }\n"
+      "    if (h->si[1] >= bound && a == h->sa[1]) { __atomic_add_fetch(&ak_alias, 1, __ATOMIC_RELAXED); return h->old[1]; }\n"
+      "    if (h->si[0] >= bound && a == h->sa[0]) { __atomic_add_fetch(&ak_alias, 1, __ATOMIC_RELAXED); return h->old[0]; }\n"
       "    return nt_rd(ls, a); }")
-    w("static inline void ak_st(uint8_t* ls, uint32_t a, u128 v, int idx) {\n"
-      "    a &= 0x3FFF0u; ak_sa[1] = ak_sa[0]; ak_si[1] = ak_si[0]; ak_old[1] = ak_old[0]; ak_sa[0] = a; ak_si[0] = idx; ak_old[0] = nt_rd(ls, a);\n"
+    w("static inline void ak_st(ak_hist* h, uint8_t* ls, uint32_t a, u128 v, int idx) {\n"
+      "    a &= 0x3FFF0u; h->sa[1] = h->sa[0]; h->si[1] = h->si[0]; h->old[1] = h->old[0]; h->sa[0] = a; h->si[0] = idx; h->old[0] = nt_rd(ls, a);\n"
       "    nt_wr(ls, a, v); }")
     w("#define AK_NK %d\n#define AK_NF %d\n#define AK_NC %d" % (nk, nf, max(1, len(const_in))))
     w("typedef struct { uint32_t key[AK_NK * 4]; u128 f[AK_NF]; uint32_t gen; } ak_ent;")
-    w("static AK_TLS ak_ent* ak_tab; static AK_TLS uint32_t ak_bits, ak_gen; static AK_TLS u128 ak_const[AK_NC];")
-    w("static inline uint32_t ak_hash(const uint32_t* key) {\n"
+    w("/* this thread's key cache, in one thread-local whose address the kernel takes once a call (flight 204) */")
+    w("typedef struct { ak_ent* tab; uint32_t bits, gen; u128 cst[AK_NC]; } ak_thr; static AK_TLS ak_thr ak_t;")
+    w("static inline uint32_t ak_hash_b(const uint32_t* key, uint32_t bits) {\n"
       "    uint64_t k8[AK_NK * 2]; memcpy(k8, key, sizeof k8);\n"
       "    uint64_t h0 = 0x9E3779B97F4A7C15ull, h1 = 0xC2B2AE3D27D4EB4Full, h2 = 0x165667B19E3779F9ull, h3 = 0x27D4EB2F165667C5ull;\n"
       "    for (int i = 0; i + 3 < AK_NK * 2; i += 4) { h0 = (h0 ^ k8[i]) * 0xBF58476D1CE4E5B9ull; h1 = (h1 ^ k8[i + 1]) * 0x94D049BB133111EBull;\n"
       "        h2 = (h2 ^ k8[i + 2]) * 0xBF58476D1CE4E5B9ull; h3 = (h3 ^ k8[i + 3]) * 0x94D049BB133111EBull; }\n"
       "    uint64_t h = h0 ^ (h1 >> 17 | h1 << 47) ^ (h2 >> 31 | h2 << 33) ^ (h3 >> 43 | h3 << 21); h ^= h >> 29; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 32;\n"
-      "    return (uint32_t)h & ((1u << ak_bits) - 1); }")
+      "    return (uint32_t)h & ((1u << bits) - 1); }")
     w("static unsigned long long ak_calls, ak_tracks, ak_hits, ak_miss, ak_bad, ak_skip, ak_flush, ak_pf_n, ak_pf_redo;")
     w("static int ak_mode(void) { static int m = -1; if (m < 0) { const char* e = getenv(\"HS_ANIM_KEYCACHE\"); m = e ? atoi(e) : 1; } return m; }")
     w("static void ak_report(void) {\n"
@@ -321,7 +323,11 @@ def main():
       "    if ((c & 0x3FFFFu) == 0 || c == 1000) fprintf(stderr, \"[anim-native] key cache declined %llu calls: few tracks %llu, interrupt %llu, splat %llu, stride %llu\\n\", c, ak_why[0], ak_why[1], ak_why[2], ak_why[3]); }")
     w("")
     args = ", ".join("u128* a%d" % r for r in range(3, 15))
+    w("/* inside the kernel these names are the fields of this thread's ak_t, through akT */")
+    w("#define ak_tab (akT->tab)\n#define ak_bits (akT->bits)\n#define ak_gen (akT->gen)\n#define ak_const (akT->cst)\n#define ak_hash(k) ak_hash_b((k), akT->bits)")
     w("int hs_anim_k10ee8(spu_context* ctx, uint8_t* ls, %s, uint32_t* fix5)\n{" % args)
+    w("    ak_thr* akT = &ak_t;   /* one thread-local lookup a call; the empty asm keeps the compiler from asking again at every use */")
+    w("#if defined(__GNUC__) || defined(__clang__)\n    __asm__(\"\" : \"+r\"(akT));\n#endif")
     w("    if (!__atomic_load_n(&hs_jobnt_anim_fast, __ATOMIC_RELAXED)) return 0;")
     w("    const uint32_t n = a13->_u32[0];")
     w("    const uint32_t tail = ak_tail();")
@@ -348,7 +354,7 @@ def main():
         w("        if (memcmp(&ak_const[%d], &%s, 16)) { ak_const[%d] = %s; ak_gen++; __atomic_add_fetch(&ak_flush, 1, __ATOMIC_RELAXED); }" % (i, name(k), i, name(k)))
     w("    }")
     w("    const uint32_t m = n - tail;")
-    w("    ak_si[0] = ak_si[1] = -100; unsigned long long hits = 0, miss = 0, bad = 0;")
+    w("    ak_hist akh; memset(&akh, 0, sizeof akh); akh.si[0] = akh.si[1] = -100; unsigned long long hits = 0, miss = 0, bad = 0;")
     w("    if (!(mode && ak_tab)) mode = 0;")
     w("    const int pf = mode ? ak_pf() : 0; unsigned long long pfn = 0, pfredo = 0;")
     w("    uint32_t t = 0;")
@@ -469,6 +475,7 @@ def main():
     w("    { unsigned long long c = __atomic_add_fetch(&ak_calls, 1, __ATOMIC_RELAXED); if ((c & 0x3FFFFu) == 0 || c == 1000 || bad) ak_report(); }")
     w("    return 1;")
     w("}")
+    w("#undef ak_tab\n#undef ak_bits\n#undef ak_gen\n#undef ak_const\n#undef ak_hash")
     open(sys.argv[2], "w", encoding="utf-8").write("\n".join(o) + "\n")
     print("anim_kernel_gen: %s -- hoisted %d, pre %d, decode %d, per-call %d, key %d quads, cached %d quads, classes %s"
           % (sys.argv[2], len(hoist), len(pre), len(Dp), len(call), nk, nf, dict(counts)))

@@ -56,7 +56,7 @@ extern void hs_lean_verify(spu_context*, void (*)(spu_context*), void (*)(spu_co
 #else
 #  define SLX_GO(F) do { F(ctx); return; } while (0)
 #endif
-static SPU_THREAD_LOCAL unsigned slx_n;
+/* the check's sampling counter is ctx->lean_n (spu_context.h), not a thread-local: no TLS call on the hot path */
 '''
 
 
@@ -219,7 +219,7 @@ def main():
                 out.extend(ln.replace("SPU_DIRECT(", "SPU_DIRECT_ISO(") for ln in body); out.append("}" + nl)
                 out.append("static void %s__lean_iso(spu_context* ctx) {%s" % (name, nl))
                 out.extend(ln.replace("SPU_DIRECT(", "SPU_DIRECT_ISO(") for ln in new); out.append("}" + nl)
-                chk = ("    if (__builtin_expect(m > 1, 0) && !(++slx_n & hs_spu_lean_mask)) { hs_lean_verify(ctx, %s__lean_iso, %s__old_iso, \"%s\"); return; }%s"
+                chk = ("    if (__builtin_expect(m > 1, 0) && !(++ctx->lean_n & hs_spu_lean_mask)) { hs_lean_verify(ctx, %s__lean_iso, %s__old_iso, \"%s\"); return; }%s"
                        % (name, name, name, nl))
             out.append("%svoid %s(spu_context* ctx) {%s    const int m = %s;%s%s    if (m) SLX_GO(%s__lean);%s    SLX_GO(%s__old);%s"
                        % (static, name, nl, ab, nl, chk, name, nl, name, nl))

@@ -42,11 +42,9 @@ waits, the render thread and small runtime costs.
 
 ## Just landed
 
-Not yet in the public tree.
-
-- Slow thread-local lookups taken out of the hot paths (flight 207): likely +0.8 to +1 FPS. Animation and
-  army jobs run 7 to 11% faster.
-- Two helper threads that run jobs while the main thread waits. Flight 208: +0.66 FPS, give or take 0.26. Flight 209:
+- Slow thread-local lookups taken out of the hot paths (flight 207, in builder 0.1.11): likely +0.8 to +1 FPS on the
+  PS5. Animation and army jobs run 7 to 11% faster there.
+- Two helper threads that run jobs while the main thread waits (not yet in the public tree). Flight 208: +0.66 FPS, give or take 0.26. Flight 209:
   +0.14, give or take 0.36, so no clear gain. Both waits together fell by about 0.5 ms each time. Off by default.
 
 ## A. The job waits: 11 ms a frame
