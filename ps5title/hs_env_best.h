@@ -1,5 +1,5 @@
 #pragma once
-/* The best proven settings for the job runners, for whatever hs-env.txt does not name (flights 208 to 214b, level 5-1).
+/* The best proven settings for the job runners, for whatever hs-env.txt does not name (flights 208 to 226, level 5-1).
  *
  * The player builder writes hs-env.txt only where none exists, so that a player's own changes survive an update. A
  * setting that is new in a version therefore never reaches a player who updates, unless the program itself knows it.
@@ -25,8 +25,10 @@ static inline int hs_env_best(void (*log)(const char*))
         { "WWSJOB_HELPERS_LATER", "1" },
         { "WWSJOB_HELP_BATCH", "1" },
         { "WWSJOB_BARRIER_PASS", "1" },       /* cloth, hair and face jobs start early */
+        { "HS_FLAGS_WAVE", "1" },             /* cloth: eight constraints of a banner at a time (flights 221 to 226; off on Windows and Linux) */
+        { "PPU_STWCX_VALUE", "1" },           /* the game's atomics off SPU lines as one compare-exchange (flights 224 to 226; off on Windows and Linux) */
     };
-    char line[400]; int o = 0, n = 0;
+    char line[480]; int o = 0, n = 0;
     const char* split = getenv("HS_ANIM_SPLIT");
     line[0] = 0;
     if (split && !strcmp(split, "12") && !getenv("WWSJOB_HELPERS")) {
@@ -41,7 +43,7 @@ static inline int hs_env_best(void (*log)(const char*))
         n++;
     }
     if (log) {
-        char out[460];
+        char out[560];
         if (n) { snprintf(out, sizeof out, "settings not in hs-env.txt, at their best values:%s", line); log(out); }
         o = snprintf(out, sizeof out, "job settings in use:");
         for (size_t i = 0; i < sizeof best / sizeof best[0]; i++) o += snprintf(out + o, sizeof out - (size_t)o, " %s=%.12s", best[i][0], getenv(best[i][0]));

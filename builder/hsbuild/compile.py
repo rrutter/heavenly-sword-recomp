@@ -216,7 +216,7 @@ def linux_env():
     return env
 
 
-def build(lifter, vd, build_dir, toolchain="msvc", march="", jobs=None):
+def build(lifter, vd, build_dir, toolchain="msvc", march="", jobs=None, src=None, log=None):
     env = dict(os.environ)
     if toolchain == "msvc":
         env = msvc_env()
@@ -226,7 +226,12 @@ def build(lifter, vd, build_dir, toolchain="msvc", march="", jobs=None):
         env = linux_env()
     cmake = shutil.which("cmake", path=next(v for k, v in env.items() if k.upper() == "PATH")) or "cmake"
     os.makedirs(build_dir, exist_ok=True)
-    lifter.run(cmake, *configure_args(lifter, vd, build_dir, toolchain, march), env=env, script=False)
+    args = configure_args(lifter, vd, build_dir, toolchain, march)
+    if src is not None:                              # the program's name and icon, from the player's own disc
+        from . import __version__, appicon
+        res = appicon.make(src, os.path.join(build_dir, "appicon"), toolchain, env, __version__, log)
+        args.append("-DHS_APP_RES=" + (res.replace("\\", "/") if res and toolchain != "clang" else ""))
+    lifter.run(cmake, *args, env=env, script=False)
     b = [cmake, "--build", build_dir, "--", "-j", str(jobs or default_jobs())]
     lifter.run(*b, env=env, script=False)
     exe = os.path.join(build_dir, "MyGameRecomp.exe" if os.name == "nt" else "MyGameRecomp")

@@ -34,25 +34,21 @@ Frames per second in play, the PS5 and Windows versions against the game on a re
 | Level | Average | Worst 30 s | Real PS3 average | Real PS3 worst 30 s |
 | --- | --- | --- | --- | --- |
 | **PS5** | | | | |
-| Prologue, army battle | 32.7 | 32.3 | 21.0 | 21.0 |
-| 1-3 Dawn Siege | 31.1 | 28.7 | 20.7 | 19.9 |
-| 1-4 The Escape | about 50 | 38.1 | 28.8 | 24.3 |
-| 2-2, the big fight | 42.8 | 37.6 | 26.2 | 24.2 |
-| 2-4 Flying Fox | 36.4 | 28.6 | 28.5 | 24.4 |
-| 2-10 Shen's escape | 39.0 | 33.5 | 26.8 | 24.2 |
-| 5-1 Bohan's Army, cannon battle | 29.1 | 25.2 | 19.3 | 16.8 |
-| Final boss, first part | 31.2 | 28.3 | 25.8 | 21.8 |
+| Prologue, army battle | 34.0 | 33.8 | 21.0 | 21.0 |
+| 1-3 Dawn Siege | 33.1 | 32.1 | 20.7 | 19.9 |
+| 1-4 The Escape | 47.8 | 44.8 | 28.8 | 24.3 |
+| 2-2, the big fight | 42.8 | 36.8 | 26.2 | 24.2 |
+| 2-4 Flying Fox | 43.0 | 32.2 | 28.5 | 24.4 |
+| 2-10 Shen's escape | 40.1 | 35.2 | 26.8 | 24.2 |
+| 5-1 Bohan's Army, cannon battle | 31.2 | 28.3 | 19.3 | 16.8 |
+| Final boss, first part | 34.5 | 32.1 | 25.8 | 21.8 |
 | Final boss, middle part | 60 | 59.8 | 24.2 | 20.3 |
-| Final boss, last part | 29.6 | 26.7 | 24.9 | 21.5 |
+| Final boss, last part | 33.0 | 28.9 | 24.9 | 21.5 |
 | **Windows PC** (Ryzen 9 9950X, RTX 5090) | | | | |
-| Prologue, army battle | 58.7 | 58.6 | 21.0 | 21.0 |
+| Prologue, army battle | 59.8 | 59.8 | 21.0 | 21.0 |
 
-How to read it: each PS5 row is one run played by hand between 8 and 23 December 2026 (5-1 is the mean of
-three fights), read from a log that writes the frame rate every second, so expect a frame or so of difference
-from run to run. The rows come from different test builds of those two weeks. In 5-1 the average is up
-(it was 28.0) but the worst 30 seconds are not (one earlier fight had 26.5): late in that battle the physics of
-the wreckage decides, and it differs from fight to fight. The Windows row is a scripted run of
-the 0.1.8 build on 21 December. The game on the PS3 limits itself to 30 in play; the PS5 and Windows
+The PS5 figures are played by hand on the 0.1.13 program (24 December 2026). Expect a
+frame or so of difference from run to run. The Windows row is a scripted run. The game on the PS3 limits itself to 30 in play; the PS5 and Windows
 versions go up to 60, the most the game is made to show. The PS3 is a real console with the disc
 version 1.00 and a small frame logger.
 
@@ -121,7 +117,7 @@ host CPU by hand or as call trees generated from the SPU code and checked agains
 | Job manager | hands the jobs below to the SPUs | native (on every system) |
 | Skinning | the bone matrices every skinned model is drawn with | native, by hand |
 | Visibility culling | which objects the camera and the shadow maps can see | native, with a hand-written kernel |
-| Cloth | flags and banners in the wind | native, four solved side by side |
+| Cloth | flags and banners in the wind | native, eight links at a time |
 | Blend shapes | facial animation | native |
 | Character animation | animation trees into joint positions | mostly native |
 | Sound mixer (FMOD) | mixes every sound, decodes MPEG and ADPCM audio | the busiest parts native |
@@ -278,8 +274,12 @@ refill first, it never asks again; the game then waits for it forever. That is a
 XP jars or a chapter's end screen (we met it in RPCS3 and in early PS5 builds). We found it while porting
 and fixed it in the recompilation: the worker asks again every time it wakes to an empty slot.
 
+The same mistake sits at a second spot: a worker that wants to give memory back and finds the slot full also asks only
+once. We met that one in December 2026, twice on the PS5 and once on a PC, in test builds. Since builder 0.1.13 the
+worker asks again there too, as long as no request of its own is still on the way.
+
 Later, while carrying the port to the Asian edition (BCAS20016), we found that its physics program, a later
-build of the game, already does exactly that at the same spot: the original team found and fixed the same
+build of the game, already does exactly that at both spots: the original team found and fixed the same
 bug themselves. The Japanese edition (BCJS30016) is that same later build. The Asian and Japanese editions are
 supported from builder 0.1.9 and 0.1.10 on.
 

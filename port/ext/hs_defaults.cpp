@@ -23,6 +23,7 @@
 #include "port_extension.h"
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -164,15 +165,34 @@ void on_prepare(const char*) {
      * AUDIO_POLL_THREAD=0 restores the 3 ms sleep. */
     set_default("AUDIO_POLL_THREAD", "FMOD mixer thread");
 #ifdef _WIN32
+    /* The FMOD mixer faster, both parts as on the PS5 since flight 56 and both checked bit-exact on PC: its hottest
+     * loops as native code (hs_fmod_native.cpp) and its floats on the CPU's own round-toward-zero mode (image
+     * 322471146 = fmodex_spu.elf, the same file on all four discs and the only one the PC build compiles for it,
+     * HS_SPU_RZ_IMAGES). One block of sound lasts 5.33 ms; on a slower CPU the lifted mixer needs longer and the
+     * sound crackles. Intel i7-4790, 2-2 jar fight: 8.1 ms a block and 70 dropouts per 5 s -> 3.1 ms and none.
+     * HS_FMOD_NATIVE=0 and SPU_FLOAT_RZ_IMAGES=off (a word, not 0: that names image 0) restore the lifted code;
+     * HS_FMOD_NATIVE=2 and SPU_FLOAT_RZ_VERIFY=1 check them in place. */
+    set_default("HS_FMOD_NATIVE", "1");
+    set_default("SPU_FLOAT_RZ_IMAGES", "322471146");
     /* The threads the frame waits on (ppu main, rsx frame, the SPURS kernel
      * and workers) get a physical core each on the first L3 die, everything
      * else goes to the other die (runtime/platform/thread_place.c). Russ's
      * Ryzen 9950X has two dies, and the scheduler scattered the job hand-offs
      * across them. Prologue battle, three runs each: 52.8 -> 56.1 FPS (+6%),
-     * audio clean (no holes, run/pcpinaud). Off by itself on a CPU with fewer
-     * than four cores per die. PS3_THREAD_PIN=0 restores the scheduler's
-     * placement. (The PS5 title places its threads its own way, HS_PIN.) */
-    set_default("PS3_THREAD_PIN", "1");
+     * audio clean (no holes, run/pcpinaud). "auto": only where that die has a
+     * core for each of them, eight; on fewer it costs speed (2-2 jar fight held
+     * to part of a 9950X, two runs each: 4 cores 36-42 FPS placed, 57-58 not;
+     * 6 cores 50-53 against 58). =1 places from four cores up, =0 leaves it to
+     * the scheduler. (The PS5 title places its threads its own way, HS_PIN.) */
+    set_default("PS3_THREAD_PIN", "auto");
+    /* Eight logical CPUs or fewer: a physics task waiting on Havok's semaphore gives its CPU away instead of reading
+     * the count again and again. On 2 cores / 4 threads the waiting tasks took all of it and the 2-2 jar fight fell to
+     * 5-8 FPS, ten runs of ten; with this 50. Same game results. SPU_LLYIELD=0: never, =2: on any PC. */
+    set_default("SPU_LLYIELD", "auto");
+#endif
+#if !defined(PS3RECOMP_VK_STATIC_ICD)          /* a desktop window: its name; the frame rate in it only when asked for */
+    set_default("PS3_TITLE", "Heavenly Sword");
+    { const char* e = std::getenv("HS_SHOW_FPS"); set_default("PS3_TITLE_FPS", e && (std::strchr("1tTyY", *e ? *e : '0') || !std::strcmp(e, "on")) ? "1" : "0"); }
 #endif
     set_default("HS_FPS60", "1");
     // Adaptive flip pacing: a flip completes one 60 Hz period after the last

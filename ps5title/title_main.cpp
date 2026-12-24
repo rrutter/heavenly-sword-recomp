@@ -1694,12 +1694,13 @@ extern "C" int ps5_title_main(void)
      * the main thread waited 5-8% of a 2-2 fight on FMOD's DSP locks, one whole
      * 4-7 ms mix per locked section, several sections per sound. The console
      * runs the code between those sections ~3x slower than the PC, so the
-     * limits are longer here than the PC's 30 / 400 / 500 us. [mutex-polite]
-     * every 2 s says what it did. MUTEX_POLITE=0 in hs-env.txt: off. */
+     * limits are longer here than the PC's 30 / 400 / 500 us.
+     * MUTEX_POLITE_LOG=1 in hs-env.txt: [mutex-polite] says every 2 s what it
+     * did. Off unless asked for: the line is written while holding a lock that
+     * other threads wait on without giving their CPU away. MUTEX_POLITE=0: off. */
     setenv("MUTEX_POLITE_GRACE_US", "60", 0);
     setenv("MUTEX_POLITE_IN_US", "1000", 0);
     setenv("MUTEX_POLITE_CAP_US", "1500", 0);
-    setenv("MUTEX_POLITE_LOG", "1", 0);
     read_env_file();
     hs_lineup_apply("/app0", [](const char* m) { say("%s", m); });   /* the flight's settings again, over the second read */
     hs_env_best([](const char* m) { say("%s", m); });       /* what neither names: the best proven values */

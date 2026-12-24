@@ -496,6 +496,14 @@ if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app.rc")
     target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app.rc")
 endif()
 
+# The player builder makes the program's name and icon from the player's own disc and hands over the compiled
+# resource (builder/hsbuild/appicon.py). Empty: none.
+set(HS_APP_RES "" CACHE FILEPATH "Compiled Windows resource to link in (icon as number 1, version block)")
+if(WIN32 AND HS_APP_RES AND EXISTS "${HS_APP_RES}")
+    target_sources(${PROJECT_NAME} PRIVATE "${HS_APP_RES}")
+    set_source_files_properties("${HS_APP_RES}" PROPERTIES EXTERNAL_OBJECT TRUE)
+endif()
+
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${RECOMP_DIR}"                            # the generated ppu_recomp.h
     "${PS3RECOMP_DIR}/include"

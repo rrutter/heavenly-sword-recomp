@@ -10,8 +10,8 @@ How to read it:
   is a correctness test: in our army battle the PC waits about 2.2 ms a frame on animation jobs, the PS5
   about 7 in its test level.
 - The yardstick is level 5-1, "Bohan's Army": one full fight with barrels and catapults, about five minutes.
-  A real PS3 averages 19.3 FPS there. The port, on December 23, 2026: 29.1 average, 25.2 in its worst
-  30 seconds (mean of three fights, flights 214, 214b and 215). On December 22: 28.0 and 26.5 (one fight, flight 207).
+  A real PS3 averages 19.3 FPS there. The port, on December 24, 2026: 31.2 average, 28.3 in its worst
+  30 seconds. On December 23: 29.1 and 25.2. On December 22: 28.0 and 26.5.
 - **Gains marked "guess" are guesses.** Everything else is a measurement, or says what it is.
 - Names in backticks are the port's own switches. Not all of them exist in this repository.
 
@@ -53,6 +53,11 @@ waits, the render thread and small runtime costs.
   gain by itself; one fight cannot resolve less than about 0.3 FPS.
 - Cloth, hair and face jobs no longer wait for the army's jobs in front of them (flight 213, also 0.1.12): the drain 0.40 ms shorter, give or
   take 0.07, in 51 of 53 pairs of turns.
+- Cheaper cloth (builder 0.1.13, on by default on the PS5 only): eight constraints of one banner are solved at a time, with the same result
+  to the last bit. Flight 221: a cloth job 297 to 224 us, the drain 0.75 ms shorter, +0.39 FPS, give or take 0.23.
+- Cheaper shared counters (also 0.1.13, PS5 only): where the game adds to a counter that no SPU is watching, one compare-exchange does it, without
+  a lock or a look at the other threads. Flights 224 to 226 together: +0.71 FPS, give or take 0.21. About half of what the main
+  thread saves comes back as waiting for jobs.
 - Two accuracy fixes for one cause: 1/0 is a large number on an SPU and "infinite" on a PC. In the cloth it could turn a flag into garbage for
   good (rare), in the culling job it put objects of size zero into the shadow maps. Neither changes speed.
 - Much shorter PS5 builds (flight 214): the generated files with code the PS5 never runs skip one slow compiler step. 46,000 seconds of
@@ -60,17 +65,13 @@ waits, the render thread and small runtime costs.
 
 ## Planned next
 
-Three pieces of work, in this order. Each goes into this port only in a form that gives exactly the same result.
+Two pieces of work, in this order. Each goes into this port only in a form that gives exactly the same result.
 
-1. **Cheaper cloth.** The main thread waits 1.0 to 1.6 ms a frame for the last flags and banners. We hoped it could stop waiting, but a trace
-   shows it reads every flag's bounding box right after the wait, and culling needs them at once. So the work itself has to shrink. A banner of
-   about 1,500 constraints has only about 250 steps that depend on each other, so eight constraints of one banner can be solved at a time
-   with the same result to the last bit. On a PC a big banner costs a third of what it did. Next: measure it on the PS5.
-2. **Geometry read by the GPU straight from the game's memory**, instead of checking and copying it every frame. That stage is 8.7 ms
+1. **Geometry read by the GPU straight from the game's memory**, instead of checking and copying it every frame. That stage is 8.7 ms
    of the render thread. Guess: up to +1.5 FPS early in the fight, little later on. A test on the PS5 shows
    that the driver allows it and that the GPU sees what the CPU has just written. The CPU was 2 to 7% slower on that memory in one
    measurement. Open: how to stop the game from overwriting it before the GPU has read it.
-3. **Cloth on the GPU.** About 11 ms of CPU time a frame, spread over several threads. Guess: +1.5 to +2 FPS. It belongs in this port only
+2. **Cloth on the GPU.** About 11 ms of CPU time a frame, spread over several threads. Guess: +1.5 to +2 FPS. It belongs in this port only
    if it is bit-identical, and it might be: in a test on the PS5 the GPU's add and multiply gave the CPU's
    result to the last bit in 262,144 cases. Its divide, square root and fused multiply-add did not, so a solver has to do without them.
    Not built yet. If it turns out not to be exact, it is one of the [remaster ideas](REMASTER_IDEAS.md).

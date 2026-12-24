@@ -35,7 +35,7 @@ PUBLIC_DIR = 'public/'
 # hand-written fast versions of game functions -> hs-native (port/native in the public repo)
 NATIVE = ['port/ext/hs_anim_ksearch.c', 'port/ext/hs_army2_fast.h', 'port/ext/hs_army3_sort.h',
           'port/ext/hs_bs_kernel.c', 'port/ext/hs_clip_kernel.h', 'port/ext/hs_flags_kernel.c',
-          'port/ext/hs_flags_x4.c', 'port/ext/hs_fmod_native_copy.c', 'port/ext/hs_fmod_native_dct.c',
+          'port/ext/hs_flags_x4.c', 'port/ext/hs_flags_wave.h', 'port/ext/hs_fmod_native_copy.c', 'port/ext/hs_fmod_native_dct.c',
           'port/ext/hs_fmod_native_dct36.c', 'port/ext/hs_fmod_native_dot.c', 'port/ext/hs_fmod_native_mix.c',
           'port/ext/hs_fmod_native_mixloops.c', 'port/ext/hs_fmod_native_pow.c', 'port/ext/hs_fmod_native_rs.c',
           'port/ext/hs_updateskin_native.c']

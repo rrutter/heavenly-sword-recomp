@@ -91,7 +91,7 @@ def cmd_build(a):
     bdir = os.path.join(work, "build-" + a.toolchain)
     result = {}
     steps.run("compile", fingerprint(vd.get("cmake"), a.toolchain, a.march, rev, srev),
-              lambda: result.update(exe=build(lifter, vd, bdir, a.toolchain, a.march, a.jobs)))
+              lambda: result.update(exe=build(lifter, vd, bdir, a.toolchain, a.march, a.jobs, src, log)))
     exe = result.get("exe") or os.path.join(bdir, "MyGameRecomp.exe" if os.name == "nt" else "MyGameRecomp")
 
     if a.install:
@@ -101,7 +101,7 @@ def cmd_build(a):
             files = src.files()
             steps.run("install_files", fingerprint(copy["id"], dest, len(files)),
                       lambda: install_game_files(src, files, dest, progress("installing")))
-        target = install_build(exe, elf, dest)
+        target = install_build(exe, elf, dest, os.path.join(bdir, "appicon", "app.bmp"))
         log.info("installed: %s" % target)
     log.info("BUILD-DONE")
     return 0

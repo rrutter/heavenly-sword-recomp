@@ -33,6 +33,7 @@ if (Test-Path $cfg) {
     if ($k) { Set-Item "env:$k" $t.Substring($i + 1).Trim(); "hs-env: $k=$($t.Substring($i + 1).Trim())" }
   }
 }
+if (-not $env:PS3_TITLE_FPS) { $env:PS3_TITLE_FPS = '1' }   # our own runs: the frame rate in the window's title
 foreach ($k in $Env.Keys) { Set-Item "env:$k" $Env[$k] }
 New-Item -ItemType Directory -Force "$root\play" | Out-Null
 $mdir = $null

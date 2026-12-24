@@ -17,6 +17,7 @@ from . import __version__
 LAUNCH_CMD = r"""@echo off
 rem Heavenly Sword (native build made on this PC from your own copy)
 setlocal EnableDelayedExpansion
+title Heavenly Sword
 set "HERE=%~dp0"
 set "PS3_VFS_ROOT=%HERE%disc"
 set "PS3_STDIO_UNBUFFERED=1"
@@ -36,6 +37,7 @@ LAUNCH_SH = """#!/bin/sh
 # Heavenly Sword (native build made from your own copy)
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export PS3_VFS_ROOT="$HERE/disc" PS3_STDIO_UNBUFFERED=1
+if [ -f "$HERE/HeavenlySword.bmp" ]; then export PS3_WINDOW_ICON="$HERE/HeavenlySword.bmp"; fi
 if [ -f "$HERE/hs-env.txt" ]; then
   while IFS='=' read -r k v; do case "$k" in ''|'#'*) ;; *) export "$k=$v";; esac; done < "$HERE/hs-env.txt"
 fi
@@ -85,7 +87,7 @@ def install_game_files(src, files, dest, cb=None, sub="disc"):
             cb(done, total, p)
 
 
-def install_build(exe, elf, dest):
+def install_build(exe, elf, dest, bmp=None):
     os.makedirs(os.path.join(dest, "game"), exist_ok=True)
     win = exe.lower().endswith(".exe")
     target = os.path.join(dest, "HeavenlySword.exe" if win else "HeavenlySword")
@@ -99,6 +101,8 @@ def install_build(exe, elf, dest):
         with open(p, "w", newline="\n") as f:
             f.write(LAUNCH_SH.replace("@VERSION@", __version__))
         os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if bmp and os.path.isfile(bmp):              # the window's icon, made from the player's own disc (appicon.py)
+            shutil.copy2(bmp, os.path.join(dest, "HeavenlySword.bmp"))
     envp = os.path.join(dest, "hs-env.txt")
     if not os.path.exists(envp):
         with open(envp, "w") as f:
