@@ -67,11 +67,13 @@ Three pieces of work, in this order. Each goes into this port only in a form tha
    about 1,500 constraints has only about 250 steps that depend on each other, so eight constraints of one banner can be solved at a time
    with the same result to the last bit. On a PC a big banner costs a third of what it did. Next: measure it on the PS5.
 2. **Geometry read by the GPU straight from the game's memory**, instead of checking and copying it every frame. That stage is 8.7 ms
-   of the render thread. Guess: up to +1.5 FPS early in the fight, little later on. Open: whether the PS5 driver allows it, how fast the
-   CPU can still read that memory, and how to stop the game from overwriting it before the GPU has read it.
+   of the render thread. Guess: up to +1.5 FPS early in the fight, little later on. A test on the PS5 shows
+   that the driver allows it and that the GPU sees what the CPU has just written. The CPU was 2 to 7% slower on that memory in one
+   measurement. Open: how to stop the game from overwriting it before the GPU has read it.
 3. **Cloth on the GPU.** About 11 ms of CPU time a frame, spread over several threads. Guess: +1.5 to +2 FPS. It belongs in this port only
-   if it is bit-identical, so the first question is whether the PS5's GPU rounds like the CPU. If not, it is one of the
-   [remaster ideas](REMASTER_IDEAS.md).
+   if it is bit-identical, and it might be: in a test on the PS5 the GPU's add and multiply gave the CPU's
+   result to the last bit in 262,144 cases. Its divide, square root and fused multiply-add did not, so a solver has to do without them.
+   Not built yet. If it turns out not to be exact, it is one of the [remaster ideas](REMASTER_IDEAS.md).
 
 ## A. The job waits: 11 ms a frame
 
