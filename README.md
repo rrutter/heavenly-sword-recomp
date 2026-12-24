@@ -288,3 +288,12 @@ We had reported the freeze to the RPCS3 emulator project in December 2026
 offered changed the game's code rather than the emulator. The Asian edition settles where the bug lives: in the
 game's own code, which its developers changed in a later build. How often it shows depends on timing, which is
 why some setups hit it far more than others.
+
+## A footnote on scope
+
+All the talk of remastering this game takes me back to the early 2000s and the jDoom days, when I remastered
+texture and model packs as "the_envid". I know where remasters go to die, and they never end. So this project
+stays scoped to the original game, unchanged, only smoother. If you want to take it further, please fork it;
+[Remaster ideas](docs/REMASTER_IDEAS.md) is a place to start.
+
+*Russ*
