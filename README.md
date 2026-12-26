@@ -1,7 +1,7 @@
 # hs-recomp
 
 A native port of the PlayStation 3 game *Heavenly Sword* (US disc BCUS98132, European disc BCES00078,
-Asian disc BCAS20016 or Japanese disc BCJS30016, version 1.00) to Windows, Linux and a jailbroken PS5, made by
+Asia/Korea disc BCAS20016 or Japanese disc BCJS30016, version 1.00) to Windows, Linux and a jailbroken PS5, made by
 static recompilation.
 
 > **This repository contains no game code, game data, firmware or keys.** You need your own
@@ -89,15 +89,16 @@ Known: the heaviest fights on the PS5 still drop below 30, and short sound dropo
 
 ## What you need
 
-- **Your own copy of the game**: the US disc BCUS98132, the European disc BCES00078, the Asian disc
+- **Your own copy of the game**: the US disc BCUS98132, the European disc BCES00078, the Asia/Korea disc
   BCAS20016 or the Japanese disc BCJS30016, version 1.00 (the European game has a choice of 11 languages, the
-  Asian one English, Korean and Traditional or Simplified Chinese, the Japanese one English or Japanese, with
+  Asia/Korea one English, Korean and Traditional or Simplified Chinese, the Japanese one English or Japanese, with
   Japanese voices and Japanese cutscenes), as a folder (PS3_GAME inside), a
   decrypted .iso, or an encrypted .iso with its `.dkey` file next to it (same name). The builder
   checks it against known copies (hashes only) and stops on any other version or a modified copy.
   **Version 1.10 (the update) is not supported and won't be.** A copy with the 1.10 update's
-  EBOOT is refused: copy the disc again, without the update. The Korean disc (BCKS10010) will be supported
-  once we have a copy to test with.
+  EBOOT is refused: copy the disc again, without the update. The Korean disc is the Asian
+  game: its box and disc say BCKS10010, but the game on it identifies itself as BCAS20016, so the builder treats
+  it as the Asian edition.
 - **A 64-bit PC**: Windows 10 or 11, or Linux on x86-64, about 30 GB free, 8 GB of memory or
   more, and a graphics card with Vulkan and 2 GB of graphics memory (the game uses about 0.7 GB;
   an RTX 5090 runs it at about 13% load). The processor does most of the work.
