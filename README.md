@@ -101,7 +101,8 @@ Known: the heaviest fights on the PS5 still drop below 30, and short sound dropo
   it as the Asian edition.
 - **A 64-bit PC**: Windows 10 or 11, or Linux on x86-64, about 30 GB free, 8 GB of memory or
   more, and a graphics card with Vulkan and 2 GB of graphics memory (the game uses about 0.7 GB;
-  an RTX 5090 runs it at about 13% load). The processor does most of the work.
+  an RTX 5090 runs it at about 13% load). The processor does most of the work. The processor
+  needs FMA3: Intel Core 4th gen (Haswell) or newer, or any AMD Ryzen.
 - **No internet connection during the build.** Nothing is downloaded while building: every
   tool and library comes with the builder (or, for the source route below, you install it
   yourself first).
