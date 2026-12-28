@@ -1,4 +1,4 @@
-# What Havok's SPU functions are, where it is clear (Russ, 2026-12-06: comment what we touch).
+# What Havok's SPU functions are, where it is clear (since 2026-12-06: what we touch gets a comment).
 # Lines: <image tag> <addr hex> <note>. The native-tree generator (spu_native_tree_v2.py --notes)
 # copies each note above its tree and beside every inlined copy's label.
 # Images: 71a901c9 = Havok collide task, 00cf582e = Havok integrate task (docs/spu_roles.md).

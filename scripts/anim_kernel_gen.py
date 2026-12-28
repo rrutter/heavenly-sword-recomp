@@ -1,5 +1,5 @@
 """Generate the soldier animation job's per-track keyframe kernel with the key cache
-(Russ's idea, 2026-12-10): hs_anim_k10ee8() for root 0x10EE8 of module
+(2026-12-10): hs_anim_k10ee8() for root 0x10EE8 of module
 jobmod_b2bca4270516_e0040.  The output is game code -- never commit it.
 
 0x10EE8 samples one cubic Hermite curve per animation track.  The lifted loop is
@@ -258,7 +258,7 @@ def main():
     w("/* slice of track %d: hoisted %d, per-track pre %d, decode %d (skipped on a hit), per-call %d; key %d quads, cached %d quads */"
       % (SC, len(hoist), len(pre), len(Dp), len(call), nk, nf))
     w('#include "spu_context.h"\n#include "spu_helpers.h"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>')
-    w('#if defined(_WIN32)\n#  define AK_TLS __declspec(thread)\n#else\n#  define AK_TLS __thread\n#endif')
+    w('#if defined(_MSC_VER)\n#  define AK_TLS __declspec(thread)\n#else\n#  define AK_TLS __thread\n#endif')
     w("extern int hs_jobnt_anim_fast;")
     w("static inline u128 nt_rd(const uint8_t* ls, uint32_t a) { u128 v; a &= 0x3FFF0u; uint32_t x[4]; memcpy(x, ls + a, 16);\n"
       "    for (int i = 0; i < 4; i++) v._u32[i] = __builtin_bswap32(x[i]); return v; }")
@@ -330,8 +330,8 @@ def main():
     w("#if defined(__GNUC__) || defined(__clang__)\n    __asm__(\"\" : \"+r\"(akT));\n#endif")
     w("    if (!__atomic_load_n(&hs_jobnt_anim_fast, __ATOMIC_RELAXED)) return 0;")
     w("    const uint32_t n = a13->_u32[0];")
-    w("    const uint32_t tail = ak_tail();")
-    w("    if (n <= tail + 1) { ak_decline(0); return 0; }")
+    w("    const uint32_t tail = fix5 ? ak_tail() : 0;   /* no fix5: the whole function (hs_anim_full10ee8), nothing left to the tree */")
+    w("    if (n <= tail + (fix5 != 0)) { ak_decline(0); return 0; }")
     w("    if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) { ak_decline(1); return 0; }")
     w("    int mode = ak_mode();")
     # hoisted
@@ -345,7 +345,7 @@ def main():
     w("      if (memcmp(%s._u32, want, 16)) { ak_decline(2); return 0; } }" % name(shuf[0]))
     s5 = name(strides["p5"]); s2 = name(strides["p2"])
     w("    if (%s._u32[0] != 0xFFFFFFFFu || %s._u32[3] != 0) { ak_decline(3); return 0; }" % (s5, s5))
-    w("    *fix5 = (*a10)._u32[0];   /* lane 3 of the r_5 vector is r10 and never moves: the root puts it back at its exit */")
+    w("    if (fix5) *fix5 = (*a10)._u32[0];   /* lane 3 of the r_5 vector is r10 and never moves: the root puts it back at its exit */")
     # cache set-up and the constants the decode reads
     w("    if (mode && !ak_tab) { const char* e = getenv(\"HS_ANIM_KEYCACHE_BITS\"); ak_bits = e ? (uint32_t)atoi(e) : 12;")
     w("        if (ak_bits < 8 || ak_bits > 22) ak_bits = 12; ak_tab = (ak_ent*)calloc((size_t)1 << ak_bits, sizeof(ak_ent)); ak_gen = 1; }")
@@ -474,6 +474,13 @@ def main():
     w("    if (pfredo) __atomic_add_fetch(&ak_pf_redo, pfredo, __ATOMIC_RELAXED);")
     w("    { unsigned long long c = __atomic_add_fetch(&ak_calls, 1, __ATOMIC_RELAXED); if ((c & 0x3FFFFu) == 0 || c == 1000 || bad) ak_report(); }")
     w("    return 1;")
+    w("}")
+    w("/* The whole of 0x10EE8 by the kernel (HS_ANIM_FULL, port/ext/hs_jobnt_anim.c): every track, and no registers rebuilt.")
+    w(" * The function saves and restores $80-$127 and returns nothing; no caller reads $2-$79 after it (run/scratch/liveafter.py).")
+    w(" * 1 = done, 0 = not taken and nothing touched. */")
+    w("int hs_anim_full10ee8(spu_context* ctx)\n{")
+    w("    u128 a[12]; memcpy(a, &ctx->gpr[3], sizeof a);")
+    w("    return hs_anim_k10ee8(ctx, ctx->ls, &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8], &a[9], &a[10], &a[11], NULL);")
     w("}")
     w("#undef ak_tab\n#undef ak_bits\n#undef ak_gen\n#undef ak_const\n#undef ak_hash")
     open(sys.argv[2], "w", encoding="utf-8").write("\n".join(o) + "\n")

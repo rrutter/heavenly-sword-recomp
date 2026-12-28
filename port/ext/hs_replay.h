@@ -134,6 +134,7 @@ struct hs_rsite {
     uint32_t n;                 // elements of this frame so far
     uint32_t prev_n;            // elements of the previous frame
     uint32_t q;                 // the previous frame's element expected next
+    uint32_t pend, has_pend;    // HS_REPLAY_LAZY: the element whose old position is still to be looked up
     uint32_t alt;               // after an element that was not the expected one: where the old walk went on behind it
     uint32_t d;                 // distance
     uint32_t cap;               // records per buffer

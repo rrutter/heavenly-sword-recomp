@@ -38,6 +38,15 @@ BEGIN
   END
 END
 """
+# Windows gives a program its folder's name in the PC's own code page: a Japanese folder on a Western PC arrives as question marks
+# and the game finds none of its files. With this the program is handed UTF-8 instead (Windows 10 1903 and later; older ones ignore it).
+MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+</windowsSettings></application>
+</assembly>
+"""
 
 
 def _dib(rows, n):
@@ -111,6 +120,10 @@ def make(src, folder, toolchain, env, version, log):
             write_ico(pics, os.path.join(folder, "app.ico"))
         else:
             rc = rc.split("\n", 1)[1]                    # the name alone
+        if toolchain == "llvm-mingw":                    # Microsoft's linker puts a manifest of its own in, and two are an error
+            with open(os.path.join(folder, "app.manifest"), "w", encoding="ascii", newline="\n") as f:
+                f.write(MANIFEST)
+            rc += '1 24 "app.manifest"\n'
         with open(os.path.join(folder, "app.rc"), "w", encoding="ascii", newline="\n") as f:
             f.write(rc)
         path = next(v for k, v in env.items() if k.upper() == "PATH")
@@ -120,7 +133,7 @@ def make(src, folder, toolchain, env, version, log):
             out, cmd = "app.res", ["llvm-rc" if shutil.which("llvm-rc", path=path) else "rc", "/FO", "app.res", "app.rc"]
         cmd[0] = shutil.which(cmd[0], path=path) or cmd[0]
         r = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, text=True, errors="replace",
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), encoding="utf-8")
         out = os.path.join(folder, out)
         if r.returncode or not os.path.isfile(out):
             raise RuntimeError((r.stderr or r.stdout or "the resource compiler failed").strip()[-300:])

@@ -21,6 +21,8 @@ title Heavenly Sword
 set "HERE=%~dp0"
 set "PS3_VFS_ROOT=%HERE%disc"
 set "PS3_STDIO_UNBUFFERED=1"
+rem fullscreen unless hs-env.txt (read next) says PS3RECOMP_FULLSCREEN=0
+set "PS3RECOMP_FULLSCREEN=1"
 if exist "%HERE%hs-env.txt" (
   for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%HERE%hs-env.txt") do set "%%a=%%b"
 )
@@ -38,8 +40,10 @@ LAUNCH_SH = """#!/bin/sh
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export PS3_VFS_ROOT="$HERE/disc" PS3_STDIO_UNBUFFERED=1
 if [ -f "$HERE/HeavenlySword.bmp" ]; then export PS3_WINDOW_ICON="$HERE/HeavenlySword.bmp"; fi
+# fullscreen unless hs-env.txt (read next) says PS3RECOMP_FULLSCREEN=0
+export PS3RECOMP_FULLSCREEN=1
 if [ -f "$HERE/hs-env.txt" ]; then
-  while IFS='=' read -r k v; do case "$k" in ''|'#'*) ;; *) export "$k=$v";; esac; done < "$HERE/hs-env.txt"
+  while IFS='=' read -r k v || [ -n "$k" ]; do case "$k" in ''|'#'*) ;; *) export "$k=$v";; esac; done < "$HERE/hs-env.txt"
 fi
 mkdir -p "$HERE/play" && cd "$HERE/play"
 # the log's first lines say what made this game and what it runs on (for bug reports)
@@ -51,6 +55,9 @@ exec "$HERE/HeavenlySword" "$HERE/game/EBOOT.elf" "$HERE/disc" >> "$HERE/play/pl
 
 ENV_TEMPLATE = """# Heavenly Sword settings: NAME=value, one per line. Lines starting with # are ignored.
 # HS_SHOW_FPS=1
+# The game starts in fullscreen. Remove the # in front of PS3RECOMP_FULLSCREEN=0 below to start in a window.
+# F11 or Alt+Enter switches between the two while you play.
+# PS3RECOMP_FULLSCREEN=0
 # Meme mode (a joke, PC only): remove the # in front of moarframes=true below to show blended frames between
 # the real ones as fast as your PC can, counted in the corner. The game itself still runs at its own speed.
 # moarframes=true
@@ -94,17 +101,17 @@ def install_build(exe, elf, dest, bmp=None):
     shutil.copy2(exe, target)
     shutil.copy2(elf, os.path.join(dest, "game", "EBOOT.elf"))
     if win:
-        with open(os.path.join(dest, "Play Heavenly Sword.cmd"), "w", newline="\r\n") as f:
+        with open(os.path.join(dest, "Play Heavenly Sword.cmd"), "w", newline="\r\n", encoding="utf-8") as f:
             f.write(LAUNCH_CMD.replace("@VERSION@", __version__))
     else:
         p = os.path.join(dest, "play.sh")
-        with open(p, "w", newline="\n") as f:
+        with open(p, "w", newline="\n", encoding="utf-8") as f:
             f.write(LAUNCH_SH.replace("@VERSION@", __version__))
         os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         if bmp and os.path.isfile(bmp):              # the window's icon, made from the player's own disc (appicon.py)
             shutil.copy2(bmp, os.path.join(dest, "HeavenlySword.bmp"))
     envp = os.path.join(dest, "hs-env.txt")
     if not os.path.exists(envp):
-        with open(envp, "w") as f:
+        with open(envp, "w", encoding="utf-8") as f:
             f.write(ENV_TEMPLATE)
     return target

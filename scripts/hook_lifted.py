@@ -44,7 +44,7 @@ def main():
         if not (name.startswith("ppu_recomp_") and name.endswith(".cpp")):
             continue
         path = os.path.join(rdir, name)
-        with open(path, newline="") as f:
+        with open(path, newline="", encoding="utf-8") as f:
             s = f.read()
         nl = "\r\n" if "\r\n" in s[:4096] else "\n"
         changed = False
@@ -83,7 +83,7 @@ def main():
                 first = s.index("void func_") if "void func_" in s else 0
                 first = s.rfind(nl, 0, s.index("func_", first)) + len(nl)
                 s = s[:first] + decl + nl + s[first:]
-            with open(path, "w", newline="") as f:
+            with open(path, "w", newline="", encoding="utf-8") as f:
                 f.write(s)
     missing = want - done
     if missing:

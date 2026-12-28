@@ -51,14 +51,14 @@ static inline int guest_arena_commit(void* addr, size_t bytes)
  * reservation -- what large pages need -- instead of ps5_vrange_commit's
  * separately allocated 64 KiB units. Zeroed, read/write. The commit paths then
  * leave that range alone (vm.h: g_vm_premap_end). 0 on success. */
-static inline int guest_arena_premap(uint8_t* base, size_t bytes)
+static inline int guest_arena_premap_as(uint8_t* base, size_t bytes, int protection)
 {
     int64_t start = -1;
     int r = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), bytes, 0x200000,
                                           PS5_KERNEL_DIRECT_TYPE_CPU, &start);
     if (r != 0) return r;
     void* at = base;
-    r = sceKernelMapDirectMemory(&at, bytes, PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE,
+    r = sceKernelMapDirectMemory(&at, bytes, protection,
                                  PS5_KERNEL_MAP_FIXED, start, 0x200000);
     if (r != 0 || at != (void*)base) {
         if (r == 0) sceKernelMunmap(at, bytes);
@@ -67,6 +67,15 @@ static inline int guest_arena_premap(uint8_t* base, size_t bytes)
     }
     memset(base, 0, bytes);   /* direct memory keeps what it held */
     return 0;
+}
+static inline int guest_arena_premap(uint8_t* base, size_t bytes)
+{
+    return guest_arena_premap_as(base, bytes, PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE);
+}
+/* The same for memory the GPU reads as well, as the probe does it (rsx_geo_probe.c, step 1): the RSX's local memory. */
+static inline int guest_arena_premap_gpu(uint8_t* base, size_t bytes)
+{
+    return guest_arena_premap_as(base, bytes, PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE | PS5_KERNEL_PROT_GPU_READ | PS5_KERNEL_PROT_GPU_WRITE);
 }
 #else
 static inline int guest_arena_commit(void* addr, size_t bytes)

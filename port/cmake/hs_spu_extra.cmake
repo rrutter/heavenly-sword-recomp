@@ -37,11 +37,15 @@ target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_lua_l
 # check mode 2); needs the wrapper: scripts/hook_lifted.py port/recompiled --override 0x00B37824
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_vcopy.cpp")
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_hier.cpp")
+target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_geo_guard.cpp")
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_replay.cpp")
 # Extra PPU-side Havok workers for the SPU collide jobs (HS_HK_HELPERS=1 with HS_HK_MODE=3);
 # needs the wrapper: scripts/hook_lifted.py port/recompiled --override 0x009B603C
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_hkhelp.cpp")
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_animsplit.cpp")
+# main's later wait for the soldiers' animation (HS_ANIM_LATE, off by default); the trace is called by test builds only
+target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_anim_late.cpp" "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_late_trace.cpp")
+target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_cloth_trace.cpp")
 # r14-r31 call-preservation probes (scripts/nv_check.py; PPU_NV_CHECK builds).
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_nv_check.cpp")
 # Lifted vector code (ps3recomp/runtime/ppu/ppu_vmx.h; docs/perf_backlog.md 12-08): vperm /
@@ -68,6 +72,8 @@ elseif(HS_VMX_VERIFY)
 endif()
 # The game's 30/60 Hz frame pacing (HS_FPS_LOG, HS_FPS60).
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_fps.cpp")
+target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_drops.cpp")   # dropped accesses counted by place
+target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_voicelog.cpp") # HS_VOICELOG: sound events started or refused
 # SPU roles: labels for the job modules in the SDK's logs + the [spu-roles] table
 # at startup (docs/spu_roles.md is the bookkeeping list).
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_spu_roles.cpp")
@@ -129,8 +135,8 @@ if(_hs_extra_srcs)
     if(HS_SPU_AVX2)
         set(_hs_spu_isa "${HS_CLANG_FLAG}-mavx2")
     endif()
-    # HS_SPU_MARCH=<cpu>: -march for the lifted SPU sources only. Windows (Russ's
-    # 9950X) defaults to znver5: AVX-512's 32 vector registers for the SPU's 128
+    # HS_SPU_MARCH=<cpu>: -march for the lifted SPU sources only. Windows (the
+    # test PC, Zen 5) defaults to znver5: AVX-512's 32 vector registers for the SPU's 128
     # cut spills -- anim 1028 -> 949 us a job, updateskin 638 -> 582, main-thread
     # job wait 202 -> 183 ms/s (run/jy_*). Needs an AVX-512 CPU (hs_defaults.cpp
     # checks at startup); -DHS_SPU_MARCH= (empty) builds the baseline. The PS5
@@ -155,7 +161,7 @@ if(_hs_extra_srcs)
     set(_hs_us_src "${_hs_extra}/jobmods/jobmod_1c523b916040_e1AD0/spu_recomp.c")
     if(EXISTS "${_hs_us_src}")
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
-        execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_native_hooks.py"
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_native_hooks.py"
                                 "${_hs_us_src}" 45F8=hs_native_updateskin
                         RESULT_VARIABLE _usrc OUTPUT_VARIABLE _usout ERROR_VARIABLE _userr)
         if(NOT _usrc EQUAL 0)
@@ -174,7 +180,7 @@ if(_hs_extra_srcs)
     set(_hs_ce_src "${_hs_extra}/jobmods/jobmod_aff836ee08f2_e3578/spu_recomp.c")
     if(EXISTS "${_hs_ce_src}")
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
-        execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_native_hooks.py"
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_native_hooks.py"
                                 "${_hs_ce_src}" 4088=hs_clip_casc_hook
                         RESULT_VARIABLE _cerc OUTPUT_VARIABLE _ceout ERROR_VARIABLE _ceerr)
         if(NOT _cerc EQUAL 0)
@@ -205,7 +211,7 @@ if(_hs_extra_srcs)
         set(_hs_clip_gen "${CMAKE_BINARY_DIR}/hs_clip_native")
         file(MAKE_DIRECTORY "${_hs_clip_gen}")
         add_custom_command(OUTPUT "${_hs_clip_gen}/spu_recomp.c" "${_hs_clip_gen}/spu_recomp.h"
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
                     "${_hs_clip_dir}/spu_recomp.c" --out "${_hs_clip_gen}/spu_recomp.c" 57B8
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_hs_clip_dir}/spu_recomp.h" "${_hs_clip_gen}/spu_recomp.h"
             COMMAND "${CMAKE_COMMAND}" -E touch "${_hs_clip_gen}/spu_recomp.c"
@@ -233,7 +239,7 @@ if(_hs_extra_srcs)
         set(_hs_bs_gen "${CMAKE_BINARY_DIR}/hs_bs_native")
         file(MAKE_DIRECTORY "${_hs_bs_gen}")
         add_custom_command(OUTPUT "${_hs_bs_gen}/spu_recomp.c" "${_hs_bs_gen}/spu_recomp.h"
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
                     "${_hs_bs_dir}/spu_recomp.c" --out "${_hs_bs_gen}/spu_recomp.c" --fn hs_jobnt_bs_hook 5530 4D50
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_hs_bs_dir}/spu_recomp.h" "${_hs_bs_gen}/spu_recomp.h"
             COMMAND "${CMAKE_COMMAND}" -E touch "${_hs_bs_gen}/spu_recomp.c"
@@ -264,7 +270,7 @@ if(_hs_extra_srcs)
         set(_hs_flags_gen "${CMAKE_BINARY_DIR}/hs_flags_native")
         file(MAKE_DIRECTORY "${_hs_flags_gen}")
         add_custom_command(OUTPUT "${_hs_flags_gen}/spu_recomp.c" "${_hs_flags_gen}/spu_recomp.h"
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
                     "${_hs_flags_dir}/spu_recomp.c" --out "${_hs_flags_gen}/spu_recomp.c" --fn hs_flags_hook 4138
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_hs_flags_dir}/spu_recomp.h" "${_hs_flags_gen}/spu_recomp.h"
             COMMAND "${CMAKE_COMMAND}" -E touch "${_hs_flags_gen}/spu_recomp.c"
@@ -325,20 +331,20 @@ if(_hs_extra_srcs)
             # statement by statement (hs_army2_fast, HS_ARMY2_FAST; port/ext/hs_army2_fast.h)
             set(_amemo "")
             if(_an STREQUAL "army2")
-                set(_amemo COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_lift_memo.py"
+                set(_amemo COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_lift_memo.py"
                            "${_ag}/spu_recomp.c" --var hs_army2_memo
                            --udiv hs_army2_udiv "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_spu_udiv.h"
                            --fast hs_army2_fast "${HS_NATIVE_DIR}/hs_army2_fast.h" 7A58)
                 # and its soldier scan gets the skip-ahead helper at 0x74B8 (hs_army2_skip, HS_ARMY2_SKIP)
-                list(APPEND _amemo COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_lift_call.py"
+                list(APPEND _amemo COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_lift_call.py"
                            "${_ag}/spu_recomp.c" 74B8
                            "@${CMAKE_CURRENT_LIST_DIR}/../ext/hs_army2_skip_call.inc")
             endif()
             if(HS_SPU_LEAN_AB)
-                list(APPEND _amemo COMMAND "${Python3_EXECUTABLE}" "${_hs_lean_script}" "${_ag}/spu_recomp.c" --ab hs_spu_lean)
+                list(APPEND _amemo COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_lean_script}" "${_ag}/spu_recomp.c" --ab hs_spu_lean)
             endif()
             add_custom_command(OUTPUT "${_ag}/spu_recomp.c" "${_ag}/spu_recomp.h"
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
+                COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
                         "${_ad}/spu_recomp.c" --out "${_ag}/spu_recomp.c" --fn hs_jobnt_${_an}_hook ${_ar}
                 ${_amemo}
                 COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_ad}/spu_recomp.h" "${_ag}/spu_recomp.h"
@@ -375,14 +381,23 @@ if(_hs_extra_srcs)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         string(REPLACE "\"" "" _hs_anim_roots "${HS_ANIM_ROOTS}")
         string(REPLACE " " ";" _hs_anim_roots "${_hs_anim_roots}")   # "D7E0 10EE8" works too (cmd.exe splits on ';')
+        # HS_ANIM_LEAF_KERNELS: the job's leaf functions (blending, quaternions, matrices) as plain C kernels
+        # (scripts/anim_leaf_gen.py -> hs_anim_leaf.c; HS_ANIM_LEAF=1 at run time, off by default)
+        option(HS_ANIM_LEAF_KERNELS "Anim job: the leaf functions as kernels (HS_ANIM_LEAF)" OFF)
+        if(HS_ANIM_LEAF_KERNELS)
+            if(NOT EXISTS "${_hs_anim_dir}/hs_anim_leaf.c")
+                message(FATAL_ERROR "HS_ANIM_LEAF_KERNELS: ${_hs_anim_dir}/hs_anim_leaf.c is missing -- run scripts/anim_leaf_gen.py")
+            endif()
+            list(APPEND _hs_anim_roots 4E00 4180 4C40 6CC0 65C0 5F40 60C0)
+        endif()
         set(_hs_anim_gen "${CMAKE_BINARY_DIR}/hs_anim_native")
         set(_hs_anim_lean "")
         if(HS_SPU_LEAN_AB)
-            set(_hs_anim_lean COMMAND "${Python3_EXECUTABLE}" "${_hs_lean_script}" "${_hs_anim_gen}/spu_recomp.c" --ab hs_spu_lean)
+            set(_hs_anim_lean COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_lean_script}" "${_hs_anim_gen}/spu_recomp.c" --ab hs_spu_lean)
         endif()
         file(MAKE_DIRECTORY "${_hs_anim_gen}")
         add_custom_command(OUTPUT "${_hs_anim_gen}/spu_recomp.c" "${_hs_anim_gen}/spu_recomp.h"
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
                     "${_hs_anim_dir}/spu_recomp.c" --out "${_hs_anim_gen}/spu_recomp.c" --fn hs_jobnt_anim_hook ${_hs_anim_roots}
             ${_hs_anim_lean}
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_hs_anim_dir}/spu_recomp.h" "${_hs_anim_gen}/spu_recomp.h"
@@ -401,7 +416,7 @@ if(_hs_extra_srcs)
         if(HS_ANIM_NT_IDLE)
             string(REPLACE " " ";" _hs_anim_idle "${HS_ANIM_NT_IDLE}")
             set(_hs_anim_nt "${CMAKE_BINARY_DIR}/hs_anim_nt/nt_tree.c" "${CMAKE_BINARY_DIR}/hs_anim_nt/nt_idle.c")
-            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/hs_nt_take.py" "${_hs_anim_dir}/nt_tree.c" ${_hs_anim_nt} ${_hs_anim_idle}
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/hs_nt_take.py" "${_hs_anim_dir}/nt_tree.c" ${_hs_anim_nt} ${_hs_anim_idle}
                             RESULT_VARIABLE _airc OUTPUT_VARIABLE _aiout ERROR_VARIABLE _aierr)
             if(NOT _airc EQUAL 0)
                 message(FATAL_ERROR "hs_nt_take.py failed: ${_aiout} ${_aierr}")
@@ -415,7 +430,7 @@ if(_hs_extra_srcs)
         set(HS_ANIM_PLACE_COPIES "0" CACHE STRING "Anim job: further copies of root 10EE8 for HS_ANIM_PLACE")
         if(HS_ANIM_PLACE_COPIES GREATER 0)
             set(_hs_pl "${CMAKE_BINARY_DIR}/hs_anim_nt")
-            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/hs_nt_take.py" "${_hs_anim_dir}/nt_tree.c" "${_hs_pl}/unused_rest.c" "${_hs_pl}/root_10ee8.inc" 10EE8
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/hs_nt_take.py" "${_hs_anim_dir}/nt_tree.c" "${_hs_pl}/unused_rest.c" "${_hs_pl}/root_10ee8.inc" 10EE8
                             RESULT_VARIABLE _airc OUTPUT_VARIABLE _aiout ERROR_VARIABLE _aierr)
             if(NOT _airc EQUAL 0)
                 message(FATAL_ERROR "hs_nt_take.py failed: ${_aiout} ${_aierr}")
@@ -434,6 +449,10 @@ __asm__(\".pushsection .text.hs_anim_pad${_k},\\\"axR\\\",@progbits\\n.p2align 4
             endforeach()
             file(CONFIGURE OUTPUT "${_hs_pl}/hs_anim_place_list.h" CONTENT "#define HS_ANIM_PLACE_LIST(X)${_hs_pl_list}\n")
             message(STATUS "anim native tree: ${HS_ANIM_PLACE_COPIES} more copies of 10EE8 (HS_ANIM_PLACE)")
+        endif()
+        if(HS_ANIM_LEAF_KERNELS)   # with the trees: every float setting of the job below reaches it through this list
+            list(APPEND _hs_anim_nt "${_hs_anim_dir}/hs_anim_leaf.c")
+            message(STATUS "anim leaf kernels: ON (HS_ANIM_LEAF, off at run time by default)")
         endif()
         target_sources(${PORT_TARGET} PRIVATE "${_hs_anim_native}" ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c")
         list(APPEND _hs_extra_srcs "${_hs_anim_native}" ${_hs_anim_nt} "${_hs_anim_gen}/spu_recomp.c")
@@ -475,15 +494,15 @@ __asm__(\".pushsection .text.hs_anim_pad${_k},\\\"axR\\\",@progbits\\n.p2align 4
         set(_bextra "")
         set(_bdep "")
         if(HS_SPU_LEAN_AB)
-            list(APPEND _bextra COMMAND "${Python3_EXECUTABLE}" "${_hs_lean_script}" "${_bg}/spu_recomp.c" --ab hs_spu_lean)
+            list(APPEND _bextra COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_lean_script}" "${_bg}/spu_recomp.c" --ab hs_spu_lean)
             list(APPEND _bdep "${_hs_lean_script}")
             if("${_hs_bren_mod}" IN_LIST HS_SPU_FILL_MODS)
-                list(APPEND _bextra COMMAND "${Python3_EXECUTABLE}" "${_hs_fill_script}" "${_bg}/spu_recomp.c" --header "${_hs_fill_header}")
+                list(APPEND _bextra COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_fill_script}" "${_bg}/spu_recomp.c" --header "${_hs_fill_header}")
                 list(APPEND _bdep "${_hs_fill_script}" "${_hs_fill_header}")
             endif()
         endif()
         add_custom_command(OUTPUT "${_bg}/spu_recomp.c" "${_bg}/spu_recomp.h"
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
                     "${_bd}/spu_recomp.c" --out "${_bg}/spu_recomp.c" --fn hs_jobnt_bren_hook ${_hs_bren_roots}
             ${_bextra}
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_bd}/spu_recomp.h" "${_bg}/spu_recomp.h"
@@ -497,12 +516,58 @@ __asm__(\".pushsection .text.hs_anim_pad${_k},\\\"axR\\\",@progbits\\n.p2align 4
         list(APPEND _hs_extra_srcs "${_hs_bren_native}" "${_bd}/nt_tree.c" "${_bg}/spu_recomp.c")
         message(STATUS "batch render native tree: ON (roots ${HS_BREN_ROOTS}) (HS_BREN_NATIVE default ${HS_BREN_NATIVE_DEFAULT})")
     endif()
+    # The renderer job the same way (scripts/rend_native_gen.sh, port/ext/hs_jobnt_rend.c;
+    # HS_REND_NATIVE = 0|1|2 at run time). Root 0xA968, the job's worker. The hooked copy also gets what the
+    # module's plain copy gets further down: lean exits and the start-up clear in one go.
+    option(HS_REND_NATIVE_TREES "Renderer job: build the native call tree (HS_REND_NATIVE)" OFF)
+    set(HS_REND_NATIVE_DEFAULT "0" CACHE STRING "HS_REND_NATIVE when unset: 0 lifted, 1 native tree")
+    set(HS_REND_ROOTS "A968" CACHE STRING "Renderer job: native-tree roots (hex)")
+    set(_hs_rend_native "")
+    set(_hs_rend_mod "3a8ceb08ce63_e7FD8")
+    if(HS_REND_NATIVE_TREES)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        set(_rd "${_hs_extra}/jobmods/jobmod_${_hs_rend_mod}")
+        if(NOT EXISTS "${_rd}/nt_tree.c")
+            message(FATAL_ERROR "HS_REND_NATIVE_TREES: ${_rd}/nt_tree.c is missing -- run scripts/rend_native_gen.sh")
+        endif()
+        string(REPLACE "\"" "" _hs_rend_roots "${HS_REND_ROOTS}")
+        string(REPLACE " " ";" _hs_rend_roots "${_hs_rend_roots}")
+        set(_rg "${CMAKE_BINARY_DIR}/hs_rend_native")
+        file(MAKE_DIRECTORY "${_rg}")
+        set(_rextra "")
+        set(_rdep "")
+        if(HS_SPU_LEAN_AB)
+            list(APPEND _rextra COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_lean_script}" "${_rg}/spu_recomp.c" --ab hs_spu_lean)
+            list(APPEND _rdep "${_hs_lean_script}")
+            if("${_hs_rend_mod}" IN_LIST HS_SPU_FILL_MODS)
+                list(APPEND _rextra COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_fill_script}" "${_rg}/spu_recomp.c" --header "${_hs_fill_header}")
+                list(APPEND _rdep "${_hs_fill_script}" "${_hs_fill_header}")
+            endif()
+        endif()
+        add_custom_command(OUTPUT "${_rg}/spu_recomp.c" "${_rg}/spu_recomp.h"
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py"
+                    "${_rd}/spu_recomp.c" --out "${_rg}/spu_recomp.c" --fn hs_jobnt_rend_hook ${_hs_rend_roots}
+            ${_rextra}
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_rd}/spu_recomp.h" "${_rg}/spu_recomp.h"
+            COMMAND "${CMAKE_COMMAND}" -E touch "${_rg}/spu_recomp.c"
+            DEPENDS "${_rd}/spu_recomp.c" "${_rd}/spu_recomp.h"
+                    "${CMAKE_CURRENT_LIST_DIR}/../../scripts/spu_jobnt_hooks.py" ${_rdep}
+            COMMENT "renderer job module: hooked copy for the native call tree" VERBATIM)
+        set_source_files_properties("${_rd}/spu_recomp.c" PROPERTIES HEADER_FILE_ONLY TRUE)
+        set(_hs_rend_native "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_jobnt_rend.c")
+        target_sources(${PORT_TARGET} PRIVATE "${_hs_rend_native}" "${_rd}/nt_tree.c" "${_rg}/spu_recomp.c")
+        list(APPEND _hs_extra_srcs "${_hs_rend_native}" "${_rd}/nt_tree.c" "${_rg}/spu_recomp.c")
+        message(STATUS "renderer native tree: ON (roots ${HS_REND_ROOTS}) (HS_REND_NATIVE default ${HS_REND_NATIVE_DEFAULT})")
+    endif()
     if(HS_SPU_LEAN_AB)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         # the job modules without a hooked copy: batch renderer (unless its tree is built), renderer, army, hair
         set(_hs_lean_plain f5715cfdd695_e8068 3a8ceb08ce63_e7FD8 7e05bf1b10ed_eEA78 ff97d32a8bf5_e48E0)
         if(HS_BREN_NATIVE_TREES)
             list(REMOVE_ITEM _hs_lean_plain "${_hs_bren_mod}")
+        endif()
+        if(HS_REND_NATIVE_TREES)
+            list(REMOVE_ITEM _hs_lean_plain "${_hs_rend_mod}")
         endif()
         foreach(_lm IN LISTS _hs_lean_plain)
             set(_ls "${_hs_extra}/jobmods/jobmod_${_lm}")
@@ -512,11 +577,11 @@ __asm__(\".pushsection .text.hs_anim_pad${_k},\\\"axR\\\",@progbits\\n.p2align 4
                 set(_lfill)
                 set(_lfilldep)
                 if("${_lm}" IN_LIST HS_SPU_FILL_MODS)
-                    set(_lfill COMMAND "${Python3_EXECUTABLE}" "${_hs_fill_script}" "${_ld}/spu_recomp.c" --header "${_hs_fill_header}")
+                    set(_lfill COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_fill_script}" "${_ld}/spu_recomp.c" --header "${_hs_fill_header}")
                     set(_lfilldep "${_hs_fill_script}" "${_hs_fill_header}")
                 endif()
                 add_custom_command(OUTPUT "${_ld}/spu_recomp.c" "${_ld}/spu_recomp.h"
-                    COMMAND "${Python3_EXECUTABLE}" "${_hs_lean_script}" "${_ls}/spu_recomp.c" --out "${_ld}/spu_recomp.c" --ab hs_spu_lean
+                    COMMAND "${Python3_EXECUTABLE}" -X utf8 "${_hs_lean_script}" "${_ls}/spu_recomp.c" --out "${_ld}/spu_recomp.c" --ab hs_spu_lean
                     ${_lfill}
                     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_ls}/spu_recomp.h" "${_ld}/spu_recomp.h"
                     COMMAND "${CMAKE_COMMAND}" -E touch "${_ld}/spu_recomp.c"
@@ -734,6 +799,9 @@ __asm__(\".pushsection .text.hs_anim_pad${_k},\\\"axR\\\",@progbits\\n.p2align 4
     endif()
     if(_hs_anim_native)
         set_property(SOURCE "${_hs_anim_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_ANIM_DEFAULT=${HS_ANIM_NATIVE_DEFAULT}")
+        if(HS_ANIM_LEAF_KERNELS)
+            set_property(SOURCE "${_hs_anim_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_ANIM_LEAF_KERNELS=1")
+        endif()
         if(_hs_anim_ksearch)   # root 0x6940 is native only while HS_ANIM_KSEARCH is on (hs_jobnt_anim.c)
             set_property(SOURCE "${_hs_anim_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_ANIM_KSEARCH_ROOT=0x6940u")
         endif()
@@ -774,6 +842,10 @@ __asm__(\".pushsection .text.hs_anim_pad${_k},\\\"axR\\\",@progbits\\n.p2align 4
         # the copy-loop helpers of the tree (hs_nt_loops.h)
         set_property(SOURCE "${_hs_extra}/jobmods/jobmod_${_hs_bren_mod}/nt_tree.c" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/../ext")
     endif()
+    if(_hs_rend_native)
+        set_property(SOURCE "${_hs_rend_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_REND_DEFAULT=${HS_REND_NATIVE_DEFAULT}")
+        set_property(SOURCE "${_hs_rend_native}" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/../ext")
+    endif()
     if(_hs_bs_native)
         set_property(SOURCE "${_hs_bs_native}" APPEND PROPERTY COMPILE_DEFINITIONS "HS_BS_DEFAULT=${HS_BS_NATIVE_DEFAULT}")
         set_property(SOURCE "${_hs_bs_native}" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/../ext")
@@ -790,7 +862,7 @@ endif()
 # 1.05 -> 1.24 ms), so it is off; -DHS_AVX2=ON to retry.
 # HS_PPU_MARCH=<cpu>: -march for the port target (the lifted PPU code and the
 # port's own sources; the runtime library keeps its flags). Windows default
-# znver5 (Russ's 9950X; movbe/BMI2 for the byte-swapped guest loads): prologue
+# znver5 (test PC, Zen 5; movbe/BMI2 for the byte-swapped guest loads): prologue
 # battle 70.7 -> 78.1 uncapped, 4+4 A/B (run/pb0_*, pb5_*). -DHS_PPU_MARCH=
 # builds the baseline; the PS5 (not MSVC) keeps its own flags.
 if(MSVC)
@@ -843,4 +915,68 @@ if(HS_FMA)
     if(TARGET ps3recomp_runtime)
         target_compile_options(ps3recomp_runtime PRIVATE ${HS_CLANG_FLAG}-mfma)
     endif()
+    # A clear message on an older processor, before any FMA instruction can run: this file alone is built without them
+    if(CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux)$" AND NOT MSVC)
+        target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_cpu_check.c")
+        set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/../ext/hs_cpu_check.c" PROPERTIES COMPILE_OPTIONS "-mno-fma;-mno-avx")
+    endif()
+endif()
+
+# Native call trees for the game's PPU code (scripts/native/ppu_native.py, HS_PN): only with a source folder that has them
+if(EXISTS "${RECOMP_DIR}/pn_table.cpp")
+    # without these the lifted code never enters the native one, or the two store differently: stop here, not in the game
+    if(NOT PORT_RECOMP_OPT MATCHES "ext/hs_pn\\.h" OR NOT PORT_RECOMP_OPT MATCHES "ext/hs_mm_exp\\.h" OR NOT PORT_RECOMP_OPT MATCHES "HS_MM_EXP=5( |$)")
+        message(FATAL_ERROR "native main needs ext/hs_mm_exp.h, HS_MM_EXP=5 and ext/hs_pn.h in PORT_RECOMP_OPT, it is: ${PORT_RECOMP_OPT}")
+    endif()
+    target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn.cpp")
+    set(_pn_lab OFF)
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_trap.cpp")      # the public source has not got them
+        set(_pn_lab ON)
+    endif()
+    option(HS_PN_LAB "Native main with the lab's tools: turns, timing, memory traps, long waits. The release builder turns it off" ${_pn_lab})
+    if(HS_PN_LAB)
+        target_compile_definitions(${PORT_TARGET} PRIVATE HS_PN_LAB)                            # hs_mm_exp.h: the slow stores ask the traps
+        target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_trap.cpp")   # test flights: the memory traps, off without HS_TRAP
+        target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_longwait.cpp")   # lab: names what main waited for in a very long frame, off without HS_LONGWAIT
+        target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_fight.cpp")   # lab, PC: a fight recorded once and played back, off without HS_FIGHT_REC / HS_FIGHT_PLAY
+    else()
+        if(PORT_RECOMP_OPT MATCHES "HS_PN_(MEM)?CHECK")
+            message(FATAL_ERROR "HS_PN_LAB=OFF is the release form: it has no check")
+        endif()
+        target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn_none.cpp")   # what the hooks ask of those two: nothing
+        set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn.cpp" APPEND PROPERTY COMPILE_DEFINITIONS HS_PN_RELEASE)
+        set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn_none.cpp" APPEND PROPERTY COMPILE_DEFINITIONS HS_PN_RELEASE)
+    endif()
+    # both native sets in one program, for timing one against the other (scripts/native/two_sets.py writes port/recompiled_qn)
+    option(HS_PN_TWO "Native code with and without the cuts of 2026-12-25 in one program" OFF)
+    if(HS_PN_TWO)
+        file(GLOB _qn CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../recompiled_qn/qn_[0-9]*.cpp")
+        file(GLOB _pn "${RECOMP_DIR}/pn_[0-9]*.cpp")
+        target_sources(${PORT_TARGET} PRIVATE ${_qn})
+        list(GET _pn 0 _p0)
+        get_source_file_property(_qopt "${_p0}" COMPILE_OPTIONS)      # the very options of the other set
+        set_source_files_properties(${_qn} PROPERTIES COMPILE_OPTIONS "${_qopt}")
+        set_property(SOURCE ${_pn} APPEND PROPERTY COMPILE_DEFINITIONS HS_PN_TWO)
+    endif()
+    if(PORT_RECOMP_OPT MATCHES "HS_PN_MEMCHECK")
+        set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn.cpp" APPEND PROPERTY COMPILE_DEFINITIONS HS_PN_MEMCHECK)
+    endif()
+    if(PORT_RECOMP_OPT MATCHES "HS_PN_CHECK")
+        set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn.cpp" APPEND PROPERTY COMPILE_DEFINITIONS HS_PN_CHECK)
+        target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn_junk.cpp")
+    endif()
+else()
+    target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn_none.cpp")   # the five things the hooks ask of native main and its test tools: nothing
+endif()
+
+# A PC test of HS_MEMCMP (runtime/platform/fast_memcmp.c) without the link's wrap: these C files call the switchable compare directly.
+option(HS_MEMCMP_TEST_SITE "Runtime C files compare memory through ps3_memcmp_site (test builds)" OFF)
+if(HS_MEMCMP_TEST_SITE)
+    foreach(_f libs/video/rsx_draw_engine.c libs/video/rsx_vulkan_backend.c runtime/spu/spu_channels.c runtime/spu/spu_workload.c runtime/spu/wwsjob_native.c)
+        set_property(SOURCE "${PS3RECOMP_DIR}/${_f}" TARGET_DIRECTORY ps3recomp_runtime APPEND PROPERTY COMPILE_DEFINITIONS memcmp=ps3_memcmp_site)
+    endforeach()
+    set_property(SOURCE "${PS3RECOMP_DIR}/runtime/platform/fast_memcmp.c" TARGET_DIRECTORY ps3recomp_runtime APPEND PROPERTY COMPILE_DEFINITIONS HS_MEMCMP_TEST_SITE)
+    foreach(_f ${CMAKE_CURRENT_LIST_DIR}/../ext/hs_anim_ksearch.c)
+        set_property(SOURCE "${_f}" APPEND PROPERTY COMPILE_DEFINITIONS memcmp=ps3_memcmp_site)
+    endforeach()
 endif()

@@ -239,14 +239,14 @@ def main():
             if not (name.startswith("ppu_recomp_") and name.endswith(".cpp")):
                 continue
             path = os.path.join(rdir, name)
-            with open(path, newline="") as f:
+            with open(path, newline="", encoding="utf-8") as f:
                 s = f.read()
             if MARK not in s:
                 continue
             nl = "\r\n" if "\r\n" in s[:4096] else "\n"
             kept = [l for l in s.split(nl) if not l.endswith(MARK)]
             print("%s: %d lines taken out" % (name, s.count(nl) + 1 - len(kept)))
-            with open(path, "w", newline="") as f:
+            with open(path, "w", newline="", encoding="utf-8") as f:
                 f.write(nl.join(kept))
         return
     done = set()
@@ -254,7 +254,7 @@ def main():
         if not (name.startswith("ppu_recomp_") and name.endswith(".cpp")):
             continue
         path = os.path.join(rdir, name)
-        with open(path, newline="") as f:
+        with open(path, newline="", encoding="utf-8") as f:
             s = f.read()
         nl = "\r\n" if "\r\n" in s[:4096] else "\n"
         orig = s
@@ -271,7 +271,7 @@ def main():
                 at = s.index(inc) + len(inc)
                 s = s[:at] + DECL + nl + s[at:]
             if not check:
-                with open(path, "w", newline="") as f:
+                with open(path, "w", newline="", encoding="utf-8") as f:
                     f.write(s)
     missing = [a for a, _ in SITES if a not in done]
     if missing:

@@ -127,7 +127,7 @@ def transform(text):
 def main():
     check = '--check' in sys.argv
     for p in [a for a in sys.argv[1:] if not a.startswith('--')]:
-        raw = open(p, newline='').read()
+        raw = open(p, newline='', encoding="utf-8").read()
         nl = '\r\n' if '\r\n' in raw else '\n'
         t = raw.replace('\r\n', '\n')
         if 'PPU_CTR_LOAD' in t or 'PPU_XER_LOAD' in t:
@@ -137,6 +137,6 @@ def main():
         left = len(re.findall(r'\bctx->(?:ctr|xer)\b', body))
         print('%s: %d functions, %d use CTR/XER, ctx->ctr/xer left: %d' % (p, funcs, changed, left))
         if not check:
-            open(p, 'w', newline='').write(res.replace('\n', nl))
+            open(p, 'w', newline='', encoding="utf-8").write(res.replace('\n', nl))
 
 main()

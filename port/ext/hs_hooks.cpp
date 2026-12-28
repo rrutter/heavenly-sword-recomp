@@ -40,6 +40,14 @@ extern "C" uint8_t* vm_base;
 extern "C" { void (*hs_main_lend_fn)(int on) = nullptr; }   /* HS_MAIN_LEND: set by the PS5 title */
 extern "C" { uintptr_t hs_main_lend_target = 0; }           /* HS_MAIN_LEND=2: the worker thread to lend to (0 = the title's own pick) */
 
+#ifdef _WIN32
+extern "C" int hs_cloth_trace_on(void); extern "C" void hs_cloth_trace_close(void); extern "C" void hs_cloth_trace_drained(uint32_t list);   /* hs_cloth_trace.cpp */
+#else                                                /* a page watch for the PC only; the PS5 build does not compile that file */
+static inline int hs_cloth_trace_on(void) { return 0; }
+static inline void hs_cloth_trace_close(void) {}
+static inline void hs_cloth_trace_drained(uint32_t) {}
+#endif
+extern volatile uint32_t hs_fight_world;
 namespace {
 LARGE_INTEGER g_freq;
 int flag(const char* name) { const char* e = std::getenv(name); return e && *e && *e != '0'; }
@@ -71,13 +79,18 @@ extern "C" int wwsjob_helpers_begin(uint32_t list_ea, uint32_t limit);
 extern "C" void wwsjob_helpers_limit(uint32_t list_ea, uint32_t limit);
 extern "C" void wwsjob_helpers_end(void);
 extern "C" void wwsjob_helpers_wait_ended(uint32_t list_ea, uint32_t limit);
+extern "C" volatile int g_ps3_hk_step;
+extern "C" void wwsjob_helpers_early(uint32_t list_ea);
+extern "C" void wwsjob_helpers_early_end(void);
+#include "hs_anim_late.h"
+extern "C" int wwsjob_helpers_early_state(void);
 extern "C" void wwsjob_core_census(int cores[3], int* helping);
 extern "C" int wwsjob_waitsplit_on(void);             /* WWSJOB_WAITSPLIT=1 (needs HS_JOBPROF=3): what a job wait is made of */
 extern "C" void wwsjob_waitsplit_wait(int which, uint32_t list_ea, uint32_t target, long long t0, long long t1);
 extern "C" void wwsjob_waitsplit_report(double sec);
 extern "C" int wwsjob_waitsplit_rec(uint32_t list_ea, uint32_t ix, long long out[5]);
 extern "C" const char* wwsjob_module_label(uint32_t sig);
-extern "C" unsigned ppu_boot_frames_presented(void);
+extern "C" unsigned cellGcm_flip_request_count(void);
 struct HelpWait {
     bool mine = false; uint32_t list = 0, limit = 0;
     void want(uint32_t l, uint32_t lim) {             /* cheap while nothing changes: called once a look */
@@ -292,8 +305,31 @@ void jobwait_pause(const ppu_context* ctx)
  * returns when it has not moved. HS_MAIN_JOBS=2 (fresh-eyes report 12-10, item 1): through that wait main
  * keeps looking for a job to run (flight 137's helper looked once, at the start). It leaves as soon as the
  * condition holds; the lifted function then runs as always and decides for itself. */
+/* HS_DRAIN_START=1 (reads only): what lies unclaimed as main's drain wait begins, cloth and other jobs apart, by turn of WWSJOB_HELPERS_EARLY. Every 10 s. */
+uint32_t job_module(uint32_t desc, uint32_t bytes);
+void drain_start(uint32_t list)
+{
+    static const int on = flag("HS_DRAIN_START"); if (!on) return;
+    static long long n[2], cloth[2], other[2], none[2], next = 0;
+    const int s = wwsjob_helpers_early_state() ? 1 : 0; uint32_t c = 0, o = 0;
+    for (uint32_t i = be16(list + 0x12), k = 0; k < 1024 && i < 0x10000u; i++, k++) {
+        const uint32_t slot = list + 0x20 + 8 * i, ty = be16(slot + 2);
+        if (!ty) break;
+        if (ty != 1) continue;
+        const uint32_t m = job_module(be32(slot + 4), be16(slot));
+        if (m && m < 0xF0000000u && be32(m) == 0x43E2EA02u) c++; else o++;
+    }
+    n[s]++; cloth[s] += c; other[s] += o; none[s] += !c;
+    LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t);
+    if (t.QuadPart < next) return;
+    if (next) for (int i = 0; i < 2; i++) if (n[i])
+        fprintf(stderr, "[drain-start] early help %s: %lld drains, unclaimed as they begin: %.1f cloth, %.1f other; no cloth left in %.0f%%\n", i ? "on" : "off",
+                n[i], (double)cloth[i] / (double)n[i], (double)other[i] / (double)n[i], 100.0 * (double)none[i] / (double)n[i]);
+    next = t.QuadPart + 10 * f.QuadPart; for (int i = 0; i < 2; i++) n[i] = cloth[i] = other[i] = none[i] = 0;
+}
 void drain_help(const ppu_context* ctx, int help, int lend)
 {
+    drain_start(be32((uint32_t)ctx->gpr[3] + 4));
     const uint32_t h = (uint32_t)ctx->gpr[3]; Lend lent;
     const int helpers = help ? wwsjob_helpers_on() : 0; HelpWait hw;
     for (unsigned spin = 0; spin < (1u << 30); spin++) {
@@ -452,7 +488,7 @@ void ft_before_push(ppu_context* ctx) {
     l->left--;
     for (auto& f : g_ftf) {
         int z = 0; if (!f.state.compare_exchange_strong(z, 1)) continue;
-        f.n = 0; f.nj = 0; f.t0 = now_ticks(); f.list = list; f.frame = ppu_boot_frames_presented(); f.quick[0] = f.quick[1] = 0;
+        f.n = 0; f.nj = 0; f.t0 = now_ticks(); f.list = list; f.frame = cellGcm_flip_request_count(); f.quick[0] = f.quick[1] = 0;
         l->cur = &f; g_ft_live++;
         hkt_open(f.frame);
         return;
@@ -905,6 +941,7 @@ extern "C" void* volatile g_hs_main_ctx = nullptr;
 #ifndef _WIN32
 extern "C" void ps3_prof_gstack_set(void* ctx);   /* SDK runtime/platform/thread_place.c */
 #endif
+extern "C" void hs_pn_main_tick(void); extern "C" void hs_pn_main_is(ppu_context* ctx);   /* hs_pn.cpp */
 extern "C" volatile unsigned long g_hs_main_tid = 0;
 /* HS_HK_MODE=<0|1> (2026-12-07, docs/perf_assessment_2026-12-07.md 'Evening update', finding 1):
  * let the main thread take Havok's SPU jobs while it waits in the physics step.
@@ -1761,7 +1798,7 @@ static void hk_bodylog(const ppu_context* ctx, int mode)
 #endif
 }
 /* HS_HK_SPINLOG=1 (2026-12-13, thread "Fix spinning corpses in The Escape"): READ ONLY, like HS_HK_BODYLOG.
- * Russ saw dead soldiers spin in place "like power-ups" in 1-4 (The Escape). A ragdoll part that keeps turning
+ * Dead soldiers were seen spinning in place in 1-4 (The Escape). A ragdoll part that keeps turning
  * fast for seconds while it hardly moves is not a fall. Every world step (at its entry, the stepping thread, no job
  * running) the awake dynamic bodies are read; a body turning faster than HS_HK_SPIN_RAD (default 6 rad/s, about
  * one turn a second) is followed in a small table. One that stays above it for 2 s gets one "[hk-spin]" line
@@ -1967,7 +2004,7 @@ static void hk_phase(uint32_t addr, int after, ppu_context* ctx)
     else if (t.sp > 0 && t.st[t.sp] == cat) { t.sp--; if (cat == C_PASS) t.pend = 0; }
 }
 
-extern "C" unsigned ppu_boot_frames_presented(void);   /* port/main.cpp */
+extern "C" unsigned cellGcm_flip_request_count(void);   /* the game's flips (cellGcmSys.c); until 12-25 presents, which can show one flip twice */
 /* A turn of an on/off switch ended (hs_hkhelp.cpp, on the stepping thread at a world step's entry): one line with
  * that turn's own frames and FPS, and with HS_HK_PHASELOG the turn's own phase table, so that no table mixes two
  * states. ended == nullptr: the first turn starts. */
@@ -1975,7 +2012,7 @@ extern "C" void hs_hk_turn(const char* tag, const char* ended)
 {
     static long long q0 = 0; static unsigned f0 = 0;
     static const int phaselog = flag("HS_HK_PHASELOG");
-    const long long q = now_ticks(); const unsigned f = ppu_boot_frames_presented();
+    const long long q = now_ticks(); const unsigned f = cellGcm_flip_request_count();
     if (ended && q0) {
         const double sec = (double)(q - q0) / (double)g_freq.QuadPart;
         fprintf(stderr, "[%s] turn %s: %u frames in %.3f s = %.2f FPS\n", tag, ended, f - f0, sec, sec > 0 ? (double)(f - f0) / sec : 0.0);
@@ -1987,9 +2024,52 @@ extern "C" void hs_hk_turn(const char* tag, const char* ended)
         hkp::turns = true;
         if (hkp::t.in > 0) hkp::t.last = hkp_tsc();   /* the print's time is not the step's */
     }
-    q0 = now_ticks(); f0 = ppu_boot_frames_presented();
+    q0 = now_ticks(); f0 = cellGcm_flip_request_count();
+}
+/* HS_PN_AB's turn line ([pnturn], hs_pn.cpp): clock ticks main spent in its three waits for SPU jobs: 0 the list wait (0xCAE0E8),
+ * 1 the drain wait (0xCAE13C), 2 the culling poll (0xCADCC8 asked from 0x78E078; the time between two asks of one spin) */
+extern "C" { int hs_pn_waits = 0; uint64_t hs_pn_wait_tsc[3] = {}; }
+static void pn_wait_note(unsigned addr, ppu_context* ctx, int after) {
+    static uint64_t t0[2] = {}, poll = 0;
+    if (ctx->thread_id != 1) return;
+    const uint64_t t = hkp_tsc();
+    if (addr == 0x00CADCC8u) { if ((uint32_t)ctx->lr == 0x0078E078u) { if (t - poll < 60000u) __atomic_fetch_add(&hs_pn_wait_tsc[2], t - poll, __ATOMIC_RELAXED); poll = t; } return; }
+    const int w = addr == 0x00CAE13Cu;
+    if (!after) t0[w] = t; else if (t0[w]) { __atomic_fetch_add(&hs_pn_wait_tsc[w], t - t0[w], __ATOMIC_RELAXED); t0[w] = 0; }
+}
+extern "C" void hs_longwait_hook(ppu_context*, int loop, int after);   /* hs_longwait.cpp: HS_LONGWAIT */
+extern "C" void hs_heapchk(ppu_context*, const char*);   /* test only, hs_trap.cpp */
+/* HS_PADLOG=1 (lab builds): what main makes of the pad, a line only on a change. main's reader 0x00B43274 (once a frame, object in r3) is the one place
+ * where the game decides what is NEWLY pressed; menus and prompts take it from there. Seven pads of 0x6D0 bytes: +0 connection state, +4 buttons
+ * now, +0x50 newly released, +0x54 newly pressed; +0x6C8 bit 0/1 = what kind of pad. */
+extern "C" int hs_pn_on;
+extern "C" unsigned long long ps3_qpc_us(void);
+extern "C" unsigned long long cellGcm_flips_completed(void);
+extern "C" volatile uint32_t hs_main_pad_obj;      /* hs_shotlog.h */
+static void padlog_hook(ppu_context* ctx, int after) {
+    if (!after) hs_main_pad_obj = (uint32_t)ctx->gpr[3];
+    static const bool on = [] { const char* e = std::getenv("HS_PADLOG"); return e && *e == '1'; }();
+    if (!on) return;
+    static unsigned long long first; if (!first) first = ps3_qpc_us(); if (ps3_qpc_us() - first > 3600000000ull) return;      /* the first hour */
+    static thread_local uint32_t obj; static uint32_t was[7], st[7]; static int lines; static unsigned reads; static unsigned long long t0;
+    if (!after) { obj = (uint32_t)ctx->gpr[3]; return; }
+    const unsigned long long t = ps3_qpc_us(), f = cellGcm_flips_completed();
+    if (!reads++) std::fprintf(stderr, "[padlog] 3 main's reader runs: object %08x, thread %u\n", obj, (unsigned)ctx->thread_id);
+    else if (t - t0 > 200000 && lines < 20000) { lines++; std::fprintf(stderr, "[padlog] 3 main: %llu ms since its last look at the pad (the game's queue holds 20 readings) | %.3f s flip %llu\n", (t - t0) / 1000, t / 1e6, f); }
+    t0 = t;
+    for (uint32_t i = 0; i < 7; i++) {
+        const uint32_t p = obj + i * 0x6D0u, s = be32(p), now = be32(p + 4), up = be32(p + 0x50), down = be32(p + 0x54);
+        if ((now != was[i] || s != st[i]) && lines < 20000) { lines++;
+            std::fprintf(stderr, "[padlog] 3 main: pad %u buttons %04x -> %04x, newly pressed %04x, released %04x, state %u -> %u, read %u, %s code | %.3f s flip %llu\n",
+                         i, was[i], now, down, up, st[i], s, reads, hs_pn_on == 1 ? "native" : "old", t / 1e6, f); }
+        was[i] = now; st[i] = s;
+    }
 }
 extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
+    if (addr == 0x00BD5C88u) hs_heapchk(ctx, after ? "after the physics step" : "before the physics step"); else if (addr == 0x00E24108u) hs_heapchk(ctx, after ? "after the wait for the physics tasks" : "before the wait for the physics tasks");
+    if (addr == 0x00B43274u) { padlog_hook(ctx, after); return; }
+    if (addr == 0x00BD5C88u || addr == 0x00E24108u) hs_longwait_hook(ctx, addr == 0x00E24108u, after);
+    if (hs_pn_waits && (addr == 0x00CADCC8u || addr == 0x00CAE0E8u || addr == 0x00CAE13Cu)) pn_wait_note(addr, ctx, after);
     static const int prof = flag("HS_JOBPROF"), obs = flag("HS_JOBOBS");
     static const int prof_level = prof ? std::atoi(std::getenv("HS_JOBPROF")) : 0;
     static const bool init = (QueryPerformanceFrequency(&g_freq), true);
@@ -2059,11 +2139,12 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
         if (nt >= nnext) { if (nnext) hk_notes_report(); nnext = nt + 10 * g_freq.QuadPart; }
     }
     if (addr == 0x00BD5C88u || addr == 0x00BEDA94u || addr == 0x00E24108u) {
-        if (addr == 0x00BD5C88u && !g_hs_main_ctx) { g_hs_main_tid = GetCurrentThreadId(); g_hs_main_ctx = ctx; }
+        if (addr == 0x00BD5C88u) hs_pn_main_tick();   /* main notes its own CPU time for the turn line */ if (addr == 0x00BD5C88u && !g_hs_main_ctx) { g_hs_main_tid = GetCurrentThreadId(); g_hs_main_ctx = ctx; hs_pn_main_is(ctx); }
         if (!after && addr != 0x00BEDA94u) hk_mode_apply(ctx, addr == 0x00BD5C88u);
         /* helpers: main opens and closes each world step for them; a helper's job-loop
          * call never sleeps on the queue (r8 = waitStatus, 1 = do not wait) */
         if (addr == 0x00BD5C88u) {
+            g_ps3_hk_step = after ? 0 : 1;      /* HS_JOB_STEP (wwsjob_native.c) */
             if (!after) { hs_hkhelp_begin(ctx, g_hk_rules_on); hk_spu_collide_apply(hs_hkhelp_on()); }
             else hs_hkhelp_end(ctx);
         }
@@ -2074,6 +2155,7 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
         /* HS_HK_BODYLOG=9 (PC only, a one-off look): the world object's words at the step's entry, every
          * (pointer, size, capacity) triple in them and the first elements' words, to find the island lists */
         static const int bodylog = flag_int("HS_HK_BODYLOG");
+        if (addr == 0x00BD5C88u && !after) hs_fight_world = (uint32_t)ctx->gpr[3];   /* hs_fight.cpp counts its bodies, once a pass */
 #ifdef _WIN32
         if (bodylog == 9 && addr == 0x00BD5C88u && !after) {
             static long long nextd = 0; static int nd = 0;
@@ -2114,6 +2196,7 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
         if (bodylog && addr == 0x00BD5C88u && !after) hk_bodylog(ctx, bodylog);
         static const int spinlog = flag("HS_HK_SPINLOG");
         if (spinlog && addr == 0x00BD5C88u && !after) hk_spinlog(ctx);
+        if (hs_late_on > 0 && addr == 0x00BD5C88u) hs_late_step(after);
         static const int steplog = flag("HS_HK_STEPLOG");
         if (steplog && addr == 0x00BD5C88u) {
             static long long t0 = 0, next = 0; static int st = 0;
@@ -2167,15 +2250,20 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
     }
     switch (addr) {
     case 0x00CAE0E8u: {
+        if (hs_late_on > 0 && !after) { hs_late_jobwait(ctx, 0); hs_late_wk(ctx, 0, 0); }
         if (ft_secs()) ft_wait(0, after, ctx);
         static const int pause = flag("HS_JOBWAIT_PAUSE");
         if (prof) wait_hook(0, after, ctx, prof_level);
         if (pause && !after) jobwait_pause(ctx);
         else if (!after && main_jobs())
             while (wwsjob_native_help(be32((uint32_t)ctx->gpr[3] + 4), (uint32_t)ctx->gpr[4])) { }
+        if (hs_late_on > 0 && after) { hs_late_wk(ctx, 0, 1); hs_late_jobwait(ctx, 1); }
         break;
     }
     case 0x00CAE13Cu:
+        if (!after && hs_late_pending) hs_late_drain(ctx);           /* the list is reset behind this wait */
+        if (hs_late_on > 0 && !after) hs_late_wk(ctx, 1, 0);
+        if (hs_cloth_trace_on()) { static thread_local uint32_t l; if (!after) { hs_cloth_trace_close(); l = be32((uint32_t)ctx->gpr[3] + 4); } else hs_cloth_trace_drained(l); }
         if (ft_secs()) ft_wait(1, after, ctx);
         if (prof) wait_hook(1, after, ctx, prof_level);
         /* the drain wait is for every job of the list: help until none is left to claim, then it spins for the running ones */
@@ -2183,9 +2271,18 @@ extern "C" void hs_hook(unsigned addr, ppu_context* ctx, int after) {
             const int mj = main_jobs(), lend = main_lend();
             if (mj >= 2 || lend) drain_help(ctx, mj >= 2, lend);
             else if (mj) while (wwsjob_native_help(be32((uint32_t)ctx->gpr[3] + 4), 0x10000u)) { }
-        }
+        } else { wwsjob_helpers_early_end(); if (hs_late_on > 0) hs_late_wk(ctx, 1, 1); }        /* before the game can reset the list */
         break;
-    case 0x00CAE364u: if (ft_secs()) { if (!after) ft_before_push(ctx); else if (g_ft_live.load()) ft_after_push(ctx); }
+    case 0x00CAE364u:
+        if (after) {                              /* WWSJOB_HELPERS_EARLY: a cloth job was pushed */
+            static const bool early = std::getenv("WWSJOB_HELPERS_EARLY") || std::getenv("WWSJOB_HELPERS_EARLY_AB");
+            const uint32_t hi = (uint32_t)(ctx->gpr[5] >> 32);
+            if (early && (hi & 0xFFFF) == 1) {
+                const uint32_t m = job_module((uint32_t)ctx->gpr[5], hi >> 16);
+                if (m && m < 0xF0000000u && be32(m) == 0x43E2EA02u) wwsjob_helpers_early(be32((uint32_t)ctx->gpr[4] + 4));
+            }
+        }
+        if (ft_secs()) { if (!after) ft_before_push(ctx); else if (g_ft_live.load()) ft_after_push(ctx); }
         if (obs && !after) obs_publish(ctx, 0); break;
     case 0x00CAE3ECu: if (obs && !after) obs_publish(ctx, 1); break;
     }

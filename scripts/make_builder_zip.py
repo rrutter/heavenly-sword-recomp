@@ -22,6 +22,8 @@ Downloads expected in --dl (official sources, checked by SHA-256 where the sourc
     and the folder glslang-mingw (scripts in builder docs; built from glslang with the same llvm-mingw).
 """
 import argparse, glob, os, shutil, sys, zipfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pack_kit
 
 SHA = {
     "llvm-mingw-20260407-ucrt-x86_64.zip": "3fc6e54b5f1102089d4d37095ba49f7b24e22290da78178b514a86b3126c6d9e",
@@ -136,6 +138,7 @@ def main():
         shutil.copytree(a.ps5_kit, os.path.join(tools, "ps5-kit"),
                         ignore=shutil.ignore_patterns("win", "__pycache__", "configure.log", "LABLOG.md", "QUEST.md"))
         shutil.rmtree(os.path.join(tools, "ps5-kit", "title", "hs"), ignore_errors=True)   # the builder lays ps5title/ over it
+        pack_kit.strip_debug(os.path.join(tools, "ps5-kit"), os.path.join(a.ps5_llvm, "bin"))
         dst = os.path.join(tools, "llvm-20.1.2-ps5")
         os.makedirs(os.path.join(dst, "bin"))
         for exe in ("clang.exe", "clang++.exe", "ld.lld.exe", "llvm-ar.exe", "llvm-ranlib.exe", "llvm-nm.exe"):

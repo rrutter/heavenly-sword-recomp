@@ -73,7 +73,7 @@ def main():
     if len(args) != 3:
         sys.exit(__doc__)
     word = load_elf(args[1])
-    ends = {int(f["start"], 16): int(f["end"], 16) for f in json.load(open(args[2]))}
+    ends = {int(f["start"], 16): int(f["end"], 16) for f in json.load(open(args[2], encoding="utf-8"))}
     files = sorted(glob.glob(os.path.join(args[0], "ppu_recomp_*.cpp")))
     plan, done, total = [], 0, 0
     for p in files:

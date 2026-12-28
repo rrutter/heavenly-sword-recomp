@@ -34,6 +34,7 @@
 //
 // The wrappers come from scripts/hook_lifted.py --override 0x00B45E04 0x00B47550 0x00B47614
 // (hs_override in hs_lua_longjmp.cpp hands the calls here).
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -41,7 +42,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <vector>
 #include "ppu_context.h"
+#include "hs_anim_late.h"
 
 extern "C" uint8_t* vm_base;
 extern "C" void vm_swatch_note(uint32_t ea, uint32_t len);       // software write watch: told of every store made here
@@ -116,6 +119,73 @@ void report() {
                  g_cap.load(), g_pushed_max.load(), g_room_less.load());
 }
 
+// HS_ANIM_SHAPE=1 (a counter, off by default; reads only): how alike are the soldiers of one list? Asked before writing a
+// version of the job that works several soldiers at once in vector lanes. A record's commands are 12-byte entries at
+// [rec+0xA8], count [rec+0xA0]: byte 0 = operation (0 = play a clip), bytes 1..3 = slots, word 1 = a float (time or weight),
+// word 2 = the clip player's address (operation 0; its +0x64 names the clip's keys). For each list:
+//   steps  = the operations and slots of every command, in order
+//   clips  = steps + the clip of every operation 0
+//   exact  = clips + the float of every command
+// and how many records find 1, 3 or 7 others with the same one: in their own piece of the cut list (neighbours, the order
+// of today), and anywhere in the list (as if the list were sorted first). "same word" lists the record words 0x00..0xFF that
+// equal the neighbour's in at least 99% of the pairs, which names the skeleton pointers.
+struct Shape {
+    std::mutex mu; unsigned long long lists = 0, recs = 0, cmds = 0, plays = 0, pairs = 0, same_word[64] = {}, ops[32] = {}, ncmd[17] = {};
+    unsigned long long in_piece[3][3] = {}, in_list[3][3] = {}, kinds[3] = {}; long long next = 0;
+} g_shape;
+bool shape_on() { static const bool v = env_int("HS_ANIM_SHAPE", 0) > 0; return v; }
+uint64_t mix(uint64_t h, uint64_t v) { h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); return h * 0xFF51AFD7ED558CCDull; }
+void shape_count(const uint32_t* recs, uint32_t n, uint32_t piece) {
+    static std::vector<uint64_t> sig[3];
+    std::lock_guard<std::mutex> lk(g_shape.mu);
+    Shape& g = g_shape;
+    for (auto& v : sig) v.assign(n, 0);
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t r = recs[i], c = be32(r + 0xA0), a = be32(r + 0xA8);
+        uint64_t st = mix(1, c), cl = 2, ex = 3;
+        g.ncmd[c < 16 ? c : 16]++;
+        for (uint32_t k = 0; k < c && k < 256; k++) {
+            const uint32_t e = a + 12 * k, w0 = be32(e), op = w0 >> 24;
+            st = mix(st, w0); ex = mix(ex, be32(e + 4));
+            g.ops[op < 31 ? op : 31]++; g.cmds++;
+            if (op == 0) { const uint32_t o = be32(e + 8); cl = mix(cl, o ? be32(o + 0x64) : 0); g.plays++; }
+        }
+        sig[0][i] = st; sig[1][i] = mix(st, cl); sig[2][i] = mix(sig[1][i], ex);
+        if (i) { g.pairs++; for (int w = 0; w < 64; w++) g.same_word[w] += be32(r + 4 * w) == be32(recs[i - 1] + 4 * w); }
+    }
+    g.lists++; g.recs += n;
+    static const uint32_t lanes[3] = { 2, 4, 8 };
+    for (int s = 0; s < 3; s++) {
+        std::vector<uint64_t> v = sig[s];
+        for (uint32_t at = 0; at < n; at += piece) {                       // full groups inside one piece, any order in it
+            std::vector<uint64_t> q(v.begin() + at, v.begin() + (at + piece < n ? at + piece : n));
+            std::sort(q.begin(), q.end());
+            for (size_t i = 0; i < q.size();) { size_t j = i; while (j < q.size() && q[j] == q[i]) j++;
+                for (int l = 0; l < 3; l++) g.in_piece[s][l] += (j - i) / lanes[l] * lanes[l]; i = j; }
+        }
+        std::sort(v.begin(), v.end());
+        for (size_t i = 0; i < v.size();) { size_t j = i; while (j < v.size() && v[j] == v[i]) j++;
+            for (int l = 0; l < 3; l++) g.in_list[s][l] += (j - i) / lanes[l] * lanes[l]; i = j; g.kinds[s]++; }
+    }
+    const long long t = now_ms();
+    if (t < g.next) return;
+    g.next = t + 10000;
+    static const char* name[3] = { "steps", "clips", "exact" };
+    const double R = g.recs ? (double)g.recs : 1.0;
+    std::fprintf(stderr, "[anim-shape] lists %llu, soldiers %llu (%.1f a list), commands %.2f a soldier, clips played %.2f a soldier\n",
+                 g.lists, g.recs, R / (double)g.lists, (double)g.cmds / R, (double)g.plays / R);
+    for (int s = 0; s < 3; s++)
+        std::fprintf(stderr, "[anim-shape] same %s: %.1f kinds a list; soldiers in full groups of 2 / 4 / 8 inside a piece of %u: %.1f / %.1f / %.1f %%, "
+                     "anywhere in the list: %.1f / %.1f / %.1f %%\n", name[s], (double)g.kinds[s] / (double)g.lists, piece,
+                     100.0 * g.in_piece[s][0] / R, 100.0 * g.in_piece[s][1] / R, 100.0 * g.in_piece[s][2] / R,
+                     100.0 * g.in_list[s][0] / R, 100.0 * g.in_list[s][1] / R, 100.0 * g.in_list[s][2] / R);
+    std::fprintf(stderr, "[anim-shape] commands a soldier 0..15|16+:"); for (auto v : g.ncmd) std::fprintf(stderr, " %llu", v);
+    std::fprintf(stderr, "\n[anim-shape] by operation 0..30|31+:"); for (auto v : g.ops) std::fprintf(stderr, " %llu", v);
+    std::fprintf(stderr, "\n[anim-shape] same word as the neighbour (99%% or more):");
+    for (int w = 0; w < 64; w++) if (g.pairs && g.same_word[w] * 100 >= g.pairs * 99) std::fprintf(stderr, " +%02X", 4 * w);
+    std::fprintf(stderr, "\n");
+}
+
 void drain(ppu_context* ctx) {
     while (PPU_TRAMP(ctx)) { void (*f)(void*) = PPU_TRAMP(ctx); PPU_TRAMP(ctx) = 0; f((void*)ctx); }
 }
@@ -172,6 +242,7 @@ static void ft_body(ppu_context* ctx) {
 }
 extern "C" void hs_animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*)) {
     static const bool ft = hs_ft_on() != 0;
+    if (hs_late_on) hs_late_kick(ctx);                       // HS_ANIM_LATE, before the list is cut
     if (ft) { g_ft_body = body; animsplit_kick(ctx, ft_body); } else animsplit_kick(ctx, body);
 }
 static void animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*)) {
@@ -189,6 +260,7 @@ static void animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*)) {
     static thread_local uint32_t recs[kMaxRec];
     uint32_t n = 0;
     for (uint32_t r = head; r && n < kMaxRec; r = be32(r + kLink)) recs[n++] = r;
+    if (shape_on() && n > 7 && n < kMaxRec) shape_count(recs, n, (uint32_t)N);
     const bool on = turn_on();
     g_hist[n < 2 ? 0 : n < 8 ? 1 : n < 16 ? 2 : n < 32 ? 3 : n < 64 ? 4 : n < 128 ? 5 : 6]++;
     if (n == kMaxRec) { g_too_long++; body(ctx); return; }
@@ -276,6 +348,19 @@ static void group_look(const ppu_context* ctx) {
 
 // func_00B47550(r3 = list): wait for the list's job, then finish every record.
 extern "C" void hs_animsplit_wait(ppu_context* ctx, void (*body)(ppu_context*)) {
+    if (hs_late_on > 0) {                                                 // HS_ANIM_LATE: the soldiers' wait is put off to the cloth start
+        if (hs_late_wait(ctx, body)) return;
+        hs_animsplit_wait_game(ctx, body); drain(ctx);
+        hs_late_waited(ctx);
+    } else hs_animsplit_wait_game(ctx, body);
+}
+// the job a list ends with: its last piece while the list is cut
+extern "C" int hs_animsplit_last(uint32_t head, uint32_t* handle, uint32_t* index) {
+    *handle = be32(head + kHandle + 4); *index = be16(head + kHandle);
+    if (const Split* s = find(head)) { *handle = s->h32[s->np - 1]; *index = s->h16[s->np - 1]; }
+    return *handle != 0;
+}
+extern "C" void hs_animsplit_wait_game(ppu_context* ctx, void (*body)(ppu_context*)) {
     static const bool group = env_int("HS_MAIN_JOBS_GROUP", 0) > 0 || env_int("HS_MAIN_JOBS_GROUP_AB", 0) > 0;
     if (group) group_look(ctx);
     if (chunk()) {
@@ -292,6 +377,10 @@ extern "C" void hs_animsplit_wait(ppu_context* ctx, void (*body)(ppu_context*)) 
 // func_00B47614(r3 = list): take the list apart. After the wait in the game's own order; if a cut list ever
 // comes here first, it is waited for and put back before the game walks it.
 extern "C" void hs_animsplit_unlink(ppu_context* ctx, void (*body)(ppu_context*)) {
+    if (hs_late_pending && hs_late_unlink(ctx, body)) return;
+    hs_animsplit_unlink_game(ctx, body);
+}
+extern "C" void hs_animsplit_unlink_game(ppu_context* ctx, void (*body)(ppu_context*)) {
     if (chunk()) {
         const uint32_t head = be32((uint32_t)ctx->gpr[3]);
         if (head) {

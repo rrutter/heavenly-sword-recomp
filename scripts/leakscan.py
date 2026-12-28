@@ -7,6 +7,10 @@ Run before every commit/export/push of the public repos. Exit code 1 = something
   python3 -I scripts/leakscan.py --tree <dir>                 # every file under a folder (an export)
   ... --game game/EBOOT.elf --game game/pm_1009A900.bin        # + byte fingerprint against the game's own files
   ... --allow scripts/leakscan_allow.txt                       # reviewed exceptions: "<glob> <check> # reason"
+  python3 -I scripts/leakscan.py --pack <zip or tar.gz> [--word <text>]...   # a finished pack, tools and libraries too
+
+--pack looks inside every file, binaries included, for this machine's own names: the home folders of the accounts it
+finds here (or --user <name>), access tokens, and each --word (case ignored; text and UTF-16). It must print 0.
 
 Checks (names used in the allow file):
   path      denied paths and file types (game files, lifted output, builds, pictures, logs, saves)
@@ -128,16 +132,68 @@ def hex_runs(text):
     return runs
 
 
+def pack_files(path):
+    import tarfile, zipfile
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            for i in z.infolist():
+                if not i.is_dir():
+                    yield i.filename, z.read(i)
+    elif os.path.isdir(path):
+        for d, _dn, fn in os.walk(path):
+            for f in fn:
+                p = os.path.join(d, f)
+                yield os.path.relpath(p, path).replace(os.sep, '/'), open(p, 'rb').read()
+    else:
+        with tarfile.open(path) as t:
+            for m in t:
+                if m.isfile():
+                    yield m.name, t.extractfile(m).read()
+
+
+def scan_pack(path, users, words):
+    import getpass
+    names = set(users)
+    if not names:
+        names.add(getpass.getuser())
+        for root in ('/home', '/mnt/c/Users', r'C:\Users'):
+            if os.path.isdir(root):
+                names |= {n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))}
+        names -= {'Public', 'Default', 'Default User', 'All Users', 'root', 'runner', 'user', 'runneradmin'}
+    tests = []
+    for n in sorted(names):
+        e = re.escape(n)
+        tests.append(('home folder', r'(?:/home/|[\\/]+Users[\\/]+)%s(?![A-Za-z0-9_-])' % e))
+    tests.append(('access token', r'(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}'))
+    tests += [('word', re.escape(w)) for w in words]
+    rx = [(what, re.compile(p.encode(), re.I)) for what, p in tests]
+    files = found = 0
+    for rel, data in pack_files(path):
+        files += 1
+        for enc, d in (('', data), (' (UTF-16)', data.replace(b'\0', b'') if b'\0' in data else b'')):
+            for what, r in rx:
+                k = sum(1 for _ in r.finditer(d)) if r.search(d) else 0
+                if k and not (enc and r.search(data)):          # the second look only for what the first did not see
+                    found += 1
+                    print('    %s: %s%s, %d times' % (rel, what, enc, k))
+    print('PACK %s: %d names and words, FILES %d, FINDINGS %d' % (os.path.basename(path), len(tests), files, found))
+    return 1 if found or not files else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument('--git'); src.add_argument('--tree')
+    src.add_argument('--git'); src.add_argument('--tree'); src.add_argument('--pack')
+    ap.add_argument('--user', action='append', default=[], help='with --pack: account names to look for')
+    ap.add_argument('--word', action='append', default=[], help='with --pack: more text that must not be in it')
     ap.add_argument('--game', action='append', default=[])
     ap.add_argument('--allow')
     ap.add_argument('--since', help='with --git: only files changed since this revision (our commits on a public upstream)')
     ap.add_argument('--max-kb', type=int, default=512)
     ap.add_argument('--lift-min', type=int, default=40, help='lifted-instruction calls in one file before it fails')
     args = ap.parse_args()
+    if args.pack:
+        return scan_pack(args.pack, args.user, args.word)
     rules = load_allow(args.allow)
     root, files = list_files(args)
     fp = Fingerprint(args.game) if args.game else None

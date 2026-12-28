@@ -55,13 +55,13 @@ def main():
             d = spu_decode(struct.unpack_from(">I", ls, a)[0], a)
             lines.append("%05X %s %s" % (a, d.mnemonic, d.operands))
         with tempfile.TemporaryDirectory() as t:
-            with open(os.path.join(t, "%X.s" % lo), "w") as f:
+            with open(os.path.join(t, "%X.s" % lo), "w", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
-            r = subprocess.run([sys.executable, "-I", os.path.join(HERE, gen), "%X.s" % lo, "%X" % lo, "%X" % hi, fn] + regs,
-                               cwd=t, capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-I", "-X", "utf8", os.path.join(HERE, gen), "%X.s" % lo, "%X" % lo, "%X" % hi, fn] + regs,
+                               cwd=t, capture_output=True, text=True, encoding="utf-8")
         if r.returncode or "static void " + fn not in r.stdout or "#error" in r.stdout:
             sys.exit("%s failed (%d): %s" % (gen, r.returncode, (r.stderr or r.stdout)[-500:]))
-        with open(os.path.join(sys.argv[2], name), "w", newline="\n") as f:
+        with open(os.path.join(sys.argv[2], name), "w", newline="\n", encoding="utf-8") as f:
             f.write(r.stdout)
         print("%s: %s from 0x%X-0x%X, %d lines" % (name, fn, lo, hi, r.stdout.count("\n")))
 

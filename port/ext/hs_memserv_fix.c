@@ -82,7 +82,11 @@ static void sr_hist(long* h, uint64_t d, double k) { const double us = (double)d
 static double s_sr_kk; static uint64_t s_sr_made;
 static struct { long push, ask, full, refill, nothing, nothing_wait, ans_n, take_n, next_n, ep[6]; uint64_t ans, take, next, ep_max; } s_sc;
 static volatile int s_sr_waiting[SR_N]; static uint64_t s_sr_lastfin;
-SR_TLS struct { int who, slot, asked, asking, refused; uint64_t trap; } t_sr;
+SR_TLS struct { int who, slot, asked, asking, refused, told, btold, bslot; uint64_t trap, busy; } t_sr;
+extern int spu_coh_tasks(const void* self, char* b, int cap, int* waiting);
+/* at a lost request: how many other tasks still work (the last bin: 6 and more); and the busy state: who set it, how long it stood */
+static long s_sr_wk[7], s_sr_mid[7], s_sr_asks[2], s_sr_loss[2]; extern uint32_t spu_coh_slot_caller(void); static uint64_t s_sr_bt[SR_N]; static volatile int s_sr_bw[SR_N]; static long s_sr_bh[2][7]; static uint64_t s_sr_bmax[2]; static long s_sr_bspin; static double s_sr_bspinmax;
+static void sr_tasks(const char* why) { char b[2600]; int w = 0; b[0] = 0; const int k = spu_coh_tasks(0, b, sizeof b, &w); fprintf(stderr, "[slots] %s: %d tasks work or stand at a slot, %d wait:%s\n", why, k, w, b); }
 static double sr_k(void) { const uint64_t c = __builtin_ia32_rdtsc() - s_sr_t0; return c ? (double)(ps3_qpc_us() - s_sr_us0) / (double)c : 0; }
 static int sr_me(void) { if (!t_sr.who) t_sr.who = SR_ADD(s_sr_who, 1); return t_sr.who; }
 static void sr_put(int kind, int slot, uint32_t o, uint32_t n)
@@ -92,7 +96,7 @@ static void sr_put(int kind, int slot, uint32_t o, uint32_t n)
 }
 static void sr_dump(int slot, const char* why)
 {
-    static volatile long s_n; if (SR_ADD(s_n, 1) > 40) return;
+    static volatile long s_n; if (SR_ADD(s_n, 1) > 150) return;
     static const char* const nm[] = { "", "task", "helper", "request", "ASKED FOR ROOM", "request spent", "REFUSED, queue full", "RESCUE" };
     const double k = sr_k(); const uint64_t now = __builtin_ia32_rdtsc(); const unsigned e = s_sr_n; unsigned from = e; int have = 0;
     while (from && e - from < SR_RING - 64 && have < 40) if (s_sr[--from % SR_RING].slot == slot) have++;
@@ -106,7 +110,7 @@ static void sr_free(void)      /* this task got on: an episode ends */
     if (t_sr.trap) {
         const uint64_t d = __builtin_ia32_rdtsc() - t_sr.trap; const double us = (double)d * sr_k(); t_sr.trap = 0;
         SR_ADD(s_sc.ep[us < 2 ? 0 : us < 10 ? 1 : us < 50 ? 2 : us < 200 ? 3 : us < 1000 ? 4 : 5], 1); if (d > s_sc.ep_max) s_sc.ep_max = d;
-        if (us >= 200) sr_dump(t_sr.slot, "a stranded task got out");
+        if (us >= 200) { char w[80]; snprintf(w, sizeof w, "a stranded task got out after %.0f us", us); if (t_sr.slot == 12 || us > 60000) sr_dump(t_sr.slot, w); else fprintf(stderr, "[slots] t%d, slot %X: %s\n", sr_me(), t_sr.slot, w); if (us >= 1000) sr_tasks("as it got out"); }
     }
 }
 static void sr_report(void)
@@ -125,6 +129,31 @@ static void sr_report(void)
       const long* a = s_sr_ht; const long* h = s_sr_hn;
       fprintf(stderr, "[slots] after making room, since the start (us <0.3 <0.6 <1 <2 <5 <20 more): first place taken %ld %ld %ld %ld %ld %ld %ld; helper reads its next request %ld %ld %ld %ld %ld %ld %ld; that request was for the same slot and came first %ld times\n",
               a[0], a[1], a[2], a[3], a[4], a[5], a[6], h[0], h[1], h[2], h[3], h[4], h[5], h[6], s_sr_before); }
+    { extern unsigned long g_spu_coh_notes, g_spu_lr_raise; static unsigned long n0, r0; const unsigned long n1 = g_spu_coh_notes, r1 = g_spu_lr_raise;
+      fprintf(stderr, "[slots] writes to lines an SPU has reserved: %.0f a second, reservations ended %.0f a second\n", (double)(n1 - n0) * 1e6 / (double)(us - l), (double)(r1 - r0) * 1e6 / (double)(us - l)); n0 = n1; r0 = r1; }
+    fprintf(stderr, "[slots] who met a full slot, since the start: tasks that end %ld (requests lost %ld), tasks in the middle of a job %ld (lost %ld; by how many OTHER tasks still worked, 0 to 6: %ld %ld %ld %ld %ld %ld %ld)\n",
+            s_sr_asks[0], s_sr_loss[0], s_sr_asks[1], s_sr_loss[1], s_sr_mid[0], s_sr_mid[1], s_sr_mid[2], s_sr_mid[3], s_sr_mid[4], s_sr_mid[5], s_sr_mid[6]);
+    { const long* w = s_sr_wk; const long* a = s_sr_bh[0]; const long* h = s_sr_bh[1];
+      fprintf(stderr, "[slots] lost requests, since the start, by how many OTHER tasks still worked (0 1 2 3 4 5 more): %ld %ld %ld %ld %ld %ld %ld; slot busy (us <0.3 <0.6 <1 <2 <5 <20 more, longest): by tasks %ld %ld %ld %ld %ld %ld %ld, %.0f; by the helper %ld %ld %ld %ld %ld %ld %ld, %.0f; "
+              "tasks that looked at a busy slot for over 1 ms: %ld, longest %.0f us\n", w[0], w[1], w[2], w[3], w[4], w[5], w[6], a[0], a[1], a[2], a[3], a[4], a[5], a[6], (double)s_sr_bmax[0] * k,
+              h[0], h[1], h[2], h[3], h[4], h[5], h[6], (double)s_sr_bmax[1] * k, s_sr_bspin, s_sr_bspinmax); }
+}
+/* A task that looks at a busy slot (someone is refilling, emptying or taking a bundle): one line when it has done so for 1 ms, one when it is over. */
+static void sr_busy_look(int s, uint32_t n)
+{
+    if ((n & 0x80000000u) && t_sr.busy && t_sr.bslot == s) {
+        if (!t_sr.btold) { const double us = (double)(__builtin_ia32_rdtsc() - t_sr.busy) * s_sr_kk; if (us > 1000) { t_sr.btold = 1; SR_ADD(s_sr_bspin, 1); static volatile long c; if (SR_ADD(c, 1) <= 30) {
+            char w[120]; snprintf(w, sizeof w, "BUSY SLOT looked at for %.0f us (word %X, made busy by t%d)", us, n, s_sr_bw[s]); sr_dump(s, w); sr_tasks("at that moment"); } } }
+        return;
+    }
+    if (t_sr.busy && t_sr.btold) { const double us = (double)(__builtin_ia32_rdtsc() - t_sr.busy) * s_sr_kk; if (us > s_sr_bspinmax) s_sr_bspinmax = us; fprintf(stderr, "[slots] busy slot %X: over after %.0f us of looking\n", t_sr.bslot, us); }
+    t_sr.btold = 0; t_sr.busy = 0;
+    if (n & 0x80000000u) { t_sr.busy = __builtin_ia32_rdtsc(); t_sr.bslot = s; }
+}
+static void sr_busy_word(int kind, int s, uint32_t o, uint32_t n, uint64_t now)
+{
+    if (!(o & 0x80000000u) && (n & 0x80000000u)) { s_sr_bt[s] = now; s_sr_bw[s] = kind == 2 ? -sr_me() : sr_me(); return; }
+    if ((o & 0x80000000u) && !(n & 0x80000000u) && s_sr_bt[s]) { const int h = s_sr_bw[s] < 0; const uint64_t d = now > s_sr_bt[s] ? now - s_sr_bt[s] : 0; s_sr_bt[s] = 0; sr_hist(s_sr_bh[h], d, s_sr_kk); if (d > s_sr_bmax[h]) s_sr_bmax[h] = d; }
 }
 static int s_sr_rec, s_sr_trk; static volatile uint32_t s_sr_queue;
 SR_TLS int t_sr_send;
@@ -164,9 +193,9 @@ static void sr_event(int kind, uint32_t ea, uint32_t o, uint32_t n)
         return; }
     if ((ea - SR_LO) & 0xFFu) return;                     /* only the slot's first word */
     const int s = (int)((ea - SR_LO) >> 8);
-    if (kind == 6) { t_sr.slot = s; if (t_sr.trap && n != 0x7FFFu) sr_free(); return; }
+    if (kind == 6) { t_sr.slot = s; if (t_sr.trap && n != 0x7FFFu) sr_free(); if (t_sr.busy || (n & 0x80000000u)) sr_busy_look(s, n); return; }
     const uint64_t now = __builtin_ia32_rdtsc();
-    sr_put(kind, s, o, n);
+    sr_put(kind, s, o, n); if (s_sr_kk == 0) s_sr_kk = sr_k(); sr_busy_word(kind, s, o, n, now);
     if (kind == 1) {
         if (s_sr_fin[s] && (n & 0x7FFFu) > (o & 0x7FFFu)) { SR_ADD(s_sc.take, now - s_sr_fin[s]); SR_ADD(s_sc.take_n, 1); }
         if (s_sr_fin[s] && (n & 0x80000000u)) { sr_hist(s_sr_ht, now - s_sr_fin[s], s_sr_kk); }
@@ -201,9 +230,11 @@ static void sr_ask(int first, int idle)
 {
     if (!s_sr_rec) return;
     const int s = t_sr.slot;
-    if (first) { t_sr.asking = 1; t_sr.refused = 0; sr_put(4, s, 0x7FFF, 0x7FFF); SR_ADD(s_sc.ask, 1); if (!t_sr.asked) { t_sr.asked = 1; SR_ADD(s_sr_waiting[s], 1); } sr_report(); return; }
+    /* 1A13C (US program): the task ends and gives back all it still holds, its work done; any other caller frees a block in the middle of a job */
+    if (first) { SR_ADD(s_sr_asks[spu_coh_slot_caller() != 0x1A13Cu], 1); t_sr.asking = 1; t_sr.refused = 0; sr_put(4, s, 0x7FFF, 0x7FFF); SR_ADD(s_sc.ask, 1); if (!t_sr.asked) { t_sr.asked = 1; SR_ADD(s_sr_waiting[s], 1); } sr_report(); return; }
     if (!t_sr.asked) { t_sr.asked = 1; SR_ADD(s_sr_waiting[s], 1); sr_put(5, s, 0x7FFF, 0x7FFF); }                 /* its second bundle, the request already used */
-    if (idle && !t_sr.trap && s_sr_pend[s] <= 0) { t_sr.trap = __builtin_ia32_rdtsc(); if (t_sr.refused) SR_ADD(s_sr_strand_ref, 1); }
+    if (idle && !t_sr.trap && s_sr_pend[s] <= 0) { t_sr.trap = __builtin_ia32_rdtsc(); t_sr.told = 0; if (t_sr.refused) SR_ADD(s_sr_strand_ref, 1); const int w = spu_coh_tasks(0, 0, 0, 0); const int mid = spu_coh_slot_caller() != 0x1A13Cu; SR_ADD(s_sr_loss[mid], 1); if (mid) SR_ADD(s_sr_mid[w > 6 ? 6 : w], 1); SR_ADD(s_sr_wk[w > 6 ? 6 : w], 1); static volatile long s_l; if (SR_ADD(s_l, 1) <= 120 || mid) { char h[60]; snprintf(h, sizeof h, "LOST at slot %X by t%d", s, sr_me()); sr_tasks(h); } }
+    if (idle && t_sr.trap && !t_sr.told && (double)(__builtin_ia32_rdtsc() - t_sr.trap) * s_sr_kk > 1000) { t_sr.told = 1; sr_tasks("a task has been stranded for 1 ms"); }
 }
 
 /* The same question on the way back: a task that gives a block back and wakes to a slot still full (all 15 places taken) and idle, after
@@ -215,9 +246,12 @@ static void sr_ask(int first, int idle)
  * often a task looks at a full, idle slot with its one request spent (it then sleeps until somebody changes the slot).
  * HS_MEMSERV_FULL_STALL_US=<n> (test only, default 0): such a task stands still for n us once after asking, so that it looks again late:
  * the helper may have emptied the slot and others filled it again. Shows whether the trap is real, not how often it happens by itself. */
+/* so far: requests lost and asked again, rescues after 1 ms (the [fps] line, HS_LONGWAIT) */
+static volatile long s_n_lost, s_n_resc;
+void hs_memserv_counts(long* lost, long* rescues) { *lost = __atomic_load_n(&s_n_lost, __ATOMIC_RELAXED); *rescues = __atomic_load_n(&s_n_resc, __ATOMIC_RELAXED); }
 int hs_memserv_full_ask(int first, int idle)
 {
-    static int s_on = -1, s_stall; static volatile long s_first, s_spent; static volatile unsigned s_max; static unsigned s_wait = 1000; static volatile long s_resc, s_near;
+    static int s_on = -1, s_stall; static volatile long s_first, s_spent; static volatile unsigned s_max; static unsigned s_wait = 1000; static volatile long s_near;
 #if defined(_WIN32) && !defined(__MINGW32__)
     static __declspec(thread) unsigned long long t_first; static __declspec(thread) int t_stalled, t_again; static __declspec(thread) unsigned t_us;
 #else
@@ -247,7 +281,7 @@ int hs_memserv_full_ask(int first, int idle)
     t_us = us;
     if (s_stall > 0 && !t_stalled) { t_stalled = 1; const unsigned long long e = ps3_qpc_us() + (unsigned)s_stall; while (ps3_qpc_us() < e) { } }
     if (s_on == 2 && !sr_on_its_way()) {      /* the last request for this slot came to nothing: the trap, closed at once */
-        static volatile long s_n2; const long k = __atomic_add_fetch(&s_n2, 1, __ATOMIC_RELAXED); t_first = ps3_qpc_us(); t_us = 0;
+        const long k = __atomic_add_fetch(&s_n_lost, 1, __ATOMIC_RELAXED); t_first = ps3_qpc_us(); t_us = 0;
         if (k <= 20 || k % 100 == 0) fprintf(stderr, "[memserv-full] LOST request #%ld: %u us after it was sent; asked again at once; slots met full so far %ld\n", k, us, s_first);
         if (s_sr_rec) sr_put(7, t_sr.slot, 0x7FFF, 0x7FFF);
         sr_will_send(); return 1;
@@ -258,7 +292,7 @@ int hs_memserv_full_ask(int first, int idle)
         /* its request read by the helper = lost for good (the trap); still on its way = the helper is only late */
         const int pend = s_sr_rec || s_sr_trk ? s_sr_pend[t_sr.slot] : -1; static volatile long s_lost; const long lost = pend == 0 ? __atomic_add_fetch(&s_lost, 1, __ATOMIC_RELAXED) : s_lost;
         fprintf(stderr, "[memserv-full] RESCUE #%ld: full and idle %u us after request %d of this task; asked again; slots met full so far %ld; requests for this slot still on their way: %d (-1 = not recorded); LOST so far %ld\n",
-                __atomic_add_fetch(&s_resc, 1, __ATOMIC_RELAXED), us, t_again, s_first, pend, lost);
+                __atomic_add_fetch(&s_n_resc, 1, __ATOMIC_RELAXED), us, t_again, s_first, pend, lost);
         if (s_sr_rec) { sr_put(7, t_sr.slot, 0x7FFF, 0x7FFF); sr_dump(t_sr.slot, "RESCUE"); }
         sr_will_send(); return 1;
     }

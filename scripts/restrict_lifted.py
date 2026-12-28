@@ -27,7 +27,7 @@ def main():
     files = funcs = None
     a = sys.argv[2:]
     if "--files" in a: files = set(a[a.index("--files") + 1].split(","))
-    if "--funcs" in a: funcs = set(open(a[a.index("--funcs") + 1]).read().split())
+    if "--funcs" in a: funcs = set(open(a[a.index("--funcs") + 1], encoding="utf-8").read().split())
     pat = re.compile(r'^((?:static )?void func_[0-9A-F]{8}(?:_body)?)\(ppu_context\* ctx\) \{', re.M)
     rpat = re.compile(r'^((?:static )?void func_[0-9A-F]{8}(?:_body)?)\(ppu_context\* __restrict ctx\) \{', re.M)
     total = 0
@@ -37,7 +37,7 @@ def main():
         if files is not None and name[11:14] not in files:
             continue
         path = os.path.join(rdir, name)
-        with open(path, newline="") as f:
+        with open(path, newline="", encoding="utf-8") as f:
             s = f.read()
         if undo:
             s2, n = rpat.subn(r'\1(ppu_context* ctx) {', s)
@@ -49,7 +49,7 @@ def main():
             s2 = pat.sub(sub, s)
             n = s2.count('__restrict ctx) {') - s.count('__restrict ctx) {')
         if n:
-            with open(path, "w", newline="") as f:
+            with open(path, "w", newline="", encoding="utf-8") as f:
                 f.write(s2)
         total += n
         print("%s: %d" % (name, n))

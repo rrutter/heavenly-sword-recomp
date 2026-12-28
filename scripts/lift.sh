@@ -47,5 +47,8 @@ $PY scripts/nv_locals.py port/recompiled/ppu_recomp_*.cpp
 # replay prefetch points in the list walks (HS_REPLAY_PF=D) -- port/ext/hs_replay.cpp; last: its
 # anchors are lines of the finished lift
 $PY scripts/replay_points.py port/recompiled
+# geometry read in place: free only what the GPU has finished with -- port/ext/hs_geo_guard.cpp; main's later wait for the soldiers'
+# animation (HS_ANIM_LATE): one test at the entry of a few functions -- port/ext/hs_anim_late.cpp. Every place is checked first.
+$PY scripts/guard_points.py port/recompiled game/EBOOT.elf
 date
 echo LIFT-DONE

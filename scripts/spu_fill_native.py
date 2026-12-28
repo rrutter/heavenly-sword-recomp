@@ -72,10 +72,10 @@ def main():
             raise SystemExit("unknown argument " + args[i])
     if not header:
         raise SystemExit("--header PATH is required")
-    s = open(src, newline="").read()
+    s = open(src, newline="", encoding="utf-8").read()
     if MARK in s:
         if out != src:
-            open(out, "w", newline="").write(s)
+            open(out, "w", newline="", encoding="utf-8").write(s)
         print("spu_fill_native: already done")
         return
     nl = "\r\n" if "\r\n" in s else "\n"
@@ -119,7 +119,7 @@ def main():
     inc = list(re.finditer(r"^#include [^\r\n]*\r?\n", s, re.M))
     at = inc[-1].end() if inc else 0
     s = s[:at] + MARK + nl + '#include "%s"%s' % (header.replace("\\", "/"), nl) + s[at:]
-    open(out, "w", newline="").write(s)
+    open(out, "w", newline="", encoding="utf-8").write(s)
     print("spu_fill_native: lean bodies changed: %d of %d .bss clears, %d of %d countdowns to zero, "
           "%d of %d countdowns to minus one" % (nf, sf, nz, sz, nm, sm))
 

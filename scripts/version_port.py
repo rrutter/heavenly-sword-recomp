@@ -98,12 +98,12 @@ def diff_kinds(a, b):
 
 
 def funcs(p):
-    return sorted((int(f["start"], 16), int(f["end"], 16)) for f in json.load(open(p)))
+    return sorted((int(f["start"], 16), int(f["end"], 16)) for f in json.load(open(p, encoding="utf-8")))
 
 
 def funcinfo(p):
     """start -> (toc, opd) from ppu_loader's function list (0 where absent)."""
-    return {int(f["start"], 16): (int(f.get("toc", "0"), 16), int(f.get("opd", "0"), 16)) for f in json.load(open(p))}
+    return {int(f["start"], 16): (int(f.get("toc", "0"), 16), int(f.get("opd", "0"), 16)) for f in json.load(open(p, encoding="utf-8"))}
 
 
 def is_ptr(w):
@@ -545,7 +545,7 @@ def cmd_map(base_elf, base_f, new_elf, new_f, out):
                "data_ranges": [["%08X" % a, "%X" % (b - a), d] for a, b, d in ranges],
                "points": {"%08X" % a: "%08X" % b for a, b in sorted(set(points))},
                "names": names,
-               "toc_ranges": [["%08X" % a, "%X" % (b - a), "%08X" % t] for a, b, t in toc_ranges]}, open(out, "w"), indent=0)
+               "toc_ranges": [["%08X" % a, "%X" % (b - a), "%08X" % t] for a, b, t in toc_ranges]}, open(out, "w", encoding="utf-8"), indent=0)
     print("functions: base %d, new %d, paired %d, changed %d (%s)" % (
         len(U), len(E), len(pairs), len(changed), " ".join(changed[:12])))
     print("data shifts:", " ".join("%08X%+d" % (a, d) for a, d in shifts))
@@ -557,7 +557,7 @@ def cmd_map(base_elf, base_f, new_elf, new_f, out):
 
 class Map:
     def __init__(self, path, base_elf=None, new_elf=None):
-        m = json.load(open(path))
+        m = json.load(open(path, encoding="utf-8"))
         self.m = m
         self.pairs = {int(k, 16): int(v, 16) for k, v in m["pairs"].items()}
         self.similar = {int(k, 16): int(v, 16) for k, v in m.get("similar", {}).items()}
@@ -630,10 +630,17 @@ class Map:
 
 # Tokens that look like base addresses but are not (constants kept as they are).
 NOT_ADDRESSES = {0x00010000, 0x00010203, 0x00800000, 0x007FFFFF, 0x00100000,
-                 0x10000000, 0x10010000, 0x10111213, 0x103D0000}
+                 0x10000000, 0x10010000, 0x10111213, 0x103D0000,
+                 0x00FFF000, 0x00010001}                       # a CR mask (hs_pn.cpp), a multiplier (hs_pn_junk.cpp)
+# HS_PT(0x00XXXXXX) (port/ext/hs_points.h, scripts/guard_points.py): a point an optional feature needs. Where the map cannot place it, it
+# becomes a number no address can be (odd, a different one each time) and the mirror goes on: the feature is then refused, by name, when
+# the points are checked (guard_points.py) and in the program. Everything else that cannot be placed stops the mirror, as before.
+POINT = "HS_PT("
 TOKEN = re.compile(r"\b0x00([0-9A-Fa-f]{6})([uU]?)\b|(func|loc)_00([0-9A-F]{6})|\b0x(10[0-3][0-9A-Fa-f]{5})([uU]?)\b")
 MIRROR_DIRS = {"port": {"ext", "cmake", "tests"}, "scripts": None, "ps5title": None}
 MIRROR_SKIP_PORT = re.compile(r"^(build|ab_|pf_|recompiled$|analysis$|spu_extra$)")
+# not for another edition's tree: lab tools whose points only the US game has, and the native lists by address (each edition has its own)
+MIRROR_SKIP_FILE = re.compile(r"^scripts/(fight_points\.py|native/[^/]*\.txt)$")
 TEXT_EXT = (".c", ".cpp", ".h", ".hpp", ".py", ".sh", ".cmake", ".txt", ".json", ".toml", ".cmd", ".ps1", ".md", ".inc")
 
 
@@ -702,6 +709,13 @@ def translate_tocoff(s, mp, where, log, bad):
 
 
 def translate_text(s, mp, where, log, bad):
+    def no_place(m, e):
+        if s[max(0, m.start() - len(POINT)):m.start()] != POINT:
+            bad.append("%s: %s" % (where(m.start()), e))
+            return m.group(0)
+        mp.refused = getattr(mp, "refused", 0) + 1
+        log.append("%s: POINT NOT IN THIS EDITION: %s" % (where(m.start()), e))
+        return "0x%08X%s" % (2 * mp.refused + 1, m.group(2))
     s = translate_names(s, mp, where, log)
     s = translate_tocoff(s, mp, where, log, bad)
     s = translate_stubs(s, mp, where, log)
@@ -728,8 +742,7 @@ def translate_text(s, mp, where, log, bad):
             try:
                 nv, note = mp.tr(v)
             except ValueError as e:
-                bad.append("%s: %s" % (where(m.start()), e))
-                return m.group(0)
+                return no_place(m, e)
             if nv == v:
                 return m.group(0)
             h = m.group(1)
@@ -762,8 +775,10 @@ def cmd_mirror(map_path, out, report=None, repo=None, check=None):
             dn[:] = [x for x in dn if x != "__pycache__"]
             os.makedirs(os.path.join(out, rel_d), exist_ok=True)
             if rel_d.replace("\\", "/") == "builder/data":   # the base edition's data only: another
-                fn = [f for f in fn if f.startswith(BASE_ID)]  # edition's files already hold its addresses
+                fn = [f for f in fn if f.startswith(BASE_ID) and not f.endswith("-native.json")]  # edition's files already hold its addresses
             for f in fn:
+                if MIRROR_SKIP_FILE.match(rel_d.replace("\\", "/") + "/" + f):
+                    continue
                 sp, dp = os.path.join(d, f), os.path.join(out, rel_d, f)
                 if not f.lower().endswith(TEXT_EXT):
                     shutil.copy2(sp, dp)
@@ -798,8 +813,11 @@ def cmd_mirror(map_path, out, report=None, repo=None, check=None):
                     ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
     txt = "\n".join(log) + "\n"
     if report:
-        open(report, "w").write(txt + ("\nUNCHECKED:\n" + "\n".join(bad) + "\n" if bad else ""))
+        open(report, "w", encoding="utf-8").write(txt + ("\nUNCHECKED:\n" + "\n".join(bad) + "\n" if bad else ""))
     print("mirror: %d text files, %d tokens changed, %d unresolved" % (n, len(log), len(bad)))
+    for x in log:
+        if "POINT NOT IN THIS EDITION" in x:
+            print("  " + x)
     for b in bad[:40]:
         print("  UNRESOLVED", b)
     return 1 if bad else 0
@@ -827,7 +845,7 @@ def cmd_pack(map_path, out):
     it moves by that distance, exactly as before); functions changed in this edition stay as they are
     (similar pairs them by slot), and call_targets keeps only the targets that stretch would not give.
     Map reads both forms alike; tr() answers every address the same."""
-    m = json.load(open(map_path))
+    m = json.load(open(map_path, encoding="utf-8"))
     full = Map(map_path)
     fb, pairs, changed = full.fb, full.pairs, set(full.similar) | {int(c, 16) for c in m["changed"]}
     blocks, cur = [], None
@@ -845,7 +863,7 @@ def cmd_pack(map_path, out):
     out_m["funcs_base"] = [["%08X" % s, "%X" % (e - s)] for s, e, _ in blocks]
     out_m["pairs"] = {"%08X" % s: "%08X" % (s + d) for s, e, d in blocks if d is not None}
     packed = {}
-    json.dump(out_m, open(out + ".tmp", "w"), indent=0)
+    json.dump(out_m, open(out + ".tmp", "w", encoding="utf-8"), indent=0)
     pm = Map(out + ".tmp")
     pm.calls = {}
     for k, v in m.get("call_targets", {}).items():
@@ -856,7 +874,7 @@ def cmd_pack(map_path, out):
         if not same:
             packed[k] = v
     out_m["call_targets"] = packed
-    json.dump(out_m, open(out, "w"), indent=0)
+    json.dump(out_m, open(out, "w", encoding="utf-8"), indent=0)
     os.remove(out + ".tmp")
     # proof: every function start and end-4, every call target, the same answer from both
     pm = Map(out)

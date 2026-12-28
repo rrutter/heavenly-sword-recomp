@@ -17,10 +17,28 @@
  * The pad: player 1..4 = the console's controllers. OPTIONS = START, the touch
  * pad's click = SELECT; the PS button stays the console's.
  */
+#include <dlfcn.h>
 #include "platform.h"
 #include "ps3emu/host_io.h"
 #include "ps3emu/ps3_ftrace.h"   /* ps3_ft_trigger: PS3_FTRACE=trigger:<s>:<path> opens on L3+R3 */
 extern "C" void rsx_vulkan_backend_request_shot(const char* path);   /* SELECT+L1 */
+extern "C" unsigned long long ps3_qpc_us(void);                      /* the clock and the flip number of the [padlog] lines */
+extern "C" unsigned long long cellGcm_flips_completed(void);
+extern "C" volatile int g_rsx_overlay_padnote, g_padlog_notice_taken;
+#include "hs_pad_lost_press.h"
+/* the console side of the button log (added to the platform file by the lab build; absent elsewhere) */
+// Only the lab's console file has these. The kit's own has not, and the PS5's link tool takes no name that nothing defines:
+// so these empty ones stand in (0 = not there), and a console file that has them replaces them.
+extern "C" __attribute__((weak)) void pad_console_state(int*, int*, int*, unsigned*) {}
+extern "C" __attribute__((weak)) int pad_console_info(int, long long*) { return 0; }
+extern "C" __attribute__((weak)) int pad_console_lost(void) { return 0; }
+extern "C" __attribute__((weak)) int pad_console_fresh(void) { return 0; }
+extern "C" __attribute__((weak)) int pad_console_raw(unsigned char*) { return 0; }
+extern "C" __attribute__((weak)) int pad_console_device(int, unsigned char*) { return 0; }
+/* Ordinary imports, on purpose: as weak ones the console left them empty (flight 264, log 84). */
+extern "C" int sceSystemServiceGetStatus(void* status);
+extern "C" int sceSystemServiceReceiveEvent(void* event);
+static volatile int g_pad_marked = -1;          /* 1 = the newest readings carry the shell's mark */
 static int g_launch;                                                  /* this launch's number (hs-log-<n>.txt) */
 
 #include <cstdio>
@@ -47,7 +65,10 @@ extern "C" int32_t scePthreadSetaffinity(pthread_t thread, uint64_t mask);
 
 extern int hs_port_main(int argc, char** argv);
 #include "hs_env_best.h"
+#include "hs_wait_probe.h"
+int hs_wait_probe::pin(int cpu) { return scePthreadSetaffinity(pthread_self(), 1ull << cpu); }
 #include "hs_lineup.h"
+#include "hs_vblank.h"
 
 /* ---------------------------------------------------------------------------
  * The cycle-counter clock (flight 16). On the console clock_gettime is a
@@ -412,13 +433,15 @@ extern "C" void ppu_report_guest_lrs(void);              /* runtime/ppu/ppu_load
 extern "C" void sys_event_queue_dump(void);             /* runtime/syscalls/sys_event.c */
 extern "C" void spu_taskset_dump(void);                 /* runtime/spu/spu_workload.c */
 extern "C" void spu_ctx_census(void);                   /* runtime/spu/spu_coherency.c */
-static void* self_of(void* out) { *(void**)out = (void*)pthread_self(); return nullptr; }
+#include "../runtime/platform/freeze_watch.h"
 /* HS_FREEZE_DUMP=ea:len[,ea:len...] (hex): guest memory to hex-dump with the freeze
  * report. The Havok job queue, its semaphores and main's job node sat at the same
  * addresses in flights 69-71, so the state the deadlock is made of can be read. */
 extern "C" uint8_t* vm_base;
+extern "C" void hs_trap_freeze(void);   /* port/ext/hs_trap.cpp: how deep each host stack got, the last frees */
 static void freeze_mem_dump(void)
 {
+    hs_trap_freeze();
     const char* e = std::getenv("HS_FREEZE_DUMP");
     if (!e || !vm_base) return;
     while (*e) {
@@ -430,53 +453,17 @@ static void freeze_mem_dump(void)
         if (ea >= 0x10000ul && ea + len < 0x30000000ul && len <= 0x1000ul)
             for (unsigned long a = ea; a < ea + len; a += 32) {
                 const uint8_t* q = vm_base + a;
-                std::printf("[fmem] %08lX:", a);
-                for (int k = 0; k < 32; k += 4) std::printf(" %02X%02X%02X%02X", q[k], q[k + 1], q[k + 2], q[k + 3]);
-                std::printf("\n");
+                ps3_rep("[fmem] %08lX:", a);
+                for (int k = 0; k < 32; k += 4) ps3_rep(" %02X%02X%02X%02X", q[k], q[k + 1], q[k + 2], q[k + 3]);
+                ps3_rep("\n");
             }
         if (!end || *end != ',') break;
         e = end + 1;
     }
 }
-static void* freeze_watch(void*)
-{
-    /* SPU_TS keys the SPU state cache on pthread_self(); say what two threads get */
-    void* a = nullptr; void* b = nullptr; self_of(&a);
-    pthread_t t; if (pthread_create(&t, nullptr, self_of, &b) == 0) pthread_join(t, nullptr);
-    std::printf("[freeze] watch up; pthread_self here %p, another thread %p%s\n", a, b,
-                (a && b && a != b) ? "" : "  <-- NOT DISTINCT: run with SPU_TS=0");
-    uint32_t last = cellGcm_flip_request_count();
-    int still = 0, reported = 0;
-    for (;;) {
-        sleep(1);
-        const uint32_t now = cellGcm_flip_request_count();
-        if (now != last) {
-            if (reported) std::printf("[freeze] flips resumed after %d s (flip %u)\n", still, now);
-            last = now; still = 0; reported = 0;
-            continue;
-        }
-        if (++still >= 10 && !reported && now > 0) {
-            reported = 1;
-            std::printf("[freeze] no guest flip for %d s (flip %u); guest threads:\n", still, now);
-            std::fflush(stdout);
-            ppu_report_guest_lrs();
-            sys_event_queue_dump();
-            spu_taskset_dump();
-            spu_ctx_census();
-            freeze_mem_dump();
-            std::fflush(stdout);
-        } else if (reported && still == 15) {
-            /* Again 5 s later: an SPU whose pc moved is spinning, one that did not is parked. */
-            std::printf("[freeze] still no flip at %d s; SPU census again:\n", still);
-            std::fflush(stdout);
-            spu_ctx_census();
-            spu_taskset_dump();
-            freeze_mem_dump();
-            std::fflush(stdout);
-        }
-    }
-    return nullptr;
-}
+/* The watch itself is the SDK's (runtime/platform/freeze_watch.c) since flight 216, whose freeze silenced the one that stood here: it
+ * printed through stderr, and a stuck thread held that lock. The new one writes hs-freeze-<n>.txt with plain writes at a priority
+ * above the game's (HS_FREEZE_PRIO, 256 highest .. 767 lowest, default 400) and says where every named thread is. */
 /* Crash report (flight 68): flight 66 and 67 both "froze" in a 1-1 fight with the log
  * simply ending -- [fps] lines still coming a second before, and the 10 s freeze
  * watch never firing, so the process most likely died. A fault now prints the signal,
@@ -601,6 +588,50 @@ uint8_t axis_u8(float v)   /* -1..1 -> 0..255, 128 at rest */
 uint8_t trig_u8(float v) { float x = v * 255.0f; return (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x); }
 uint16_t ten_bit(float v) { return (uint16_t)(v < 0.0f ? 0 : v > 1023.0f ? 1023 : (int)(v + 0.5f)); }
 
+/* HS_PADLOG=1 (lab builds): what the PS5 itself says about its menu, from a thread of its own, so a slow answer cannot hold the pad up. Asked four
+ * times a second for the first 3 minutes, then once a second; a line at the start, at the first frame, on every change and every 5 s for 3 minutes.
+ * The layout is from public homebrew headers, NOT checked here: a 32-bit count of waiting events, then one byte each for "a system screen lies
+ * over the title", "the title runs in the background", ...; so the raw bytes are printed too. Events: a 32-bit kind (0x10000000 = resumed), then data. */
+volatile int g_sys_over = -1;      /* the last answer: 0 = no system screen over the title and the title not in the background, 1 = one of them, -1 = not known */
+void* system_status_log(void*)
+{
+    alignas(16) static unsigned char st[4096], ev[16384]; unsigned char was[32] = {}; int was_r = 0, was_m = -1, first = 1, frame0 = 0, evs = 0, ev_err = 0, lines = 0;
+    const unsigned long long b0 = ps3_qpc_us(); unsigned long long said = 0;
+    /* Said before the first call, so a call that brings the program down leaves its name as the last word. By name: does the console know the two calls
+     * under their names, and are they the ones the loader filled in? */
+    void* const a = (void*)(uintptr_t)&sceSystemServiceGetStatus; void* const c = (void*)(uintptr_t)&sceSystemServiceReceiveEvent;
+    void* const na = dlsym(RTLD_DEFAULT, "sceSystemServiceGetStatus"); void* const nc = dlsym(RTLD_DEFAULT, "sceSystemServiceReceiveEvent");
+    std::printf("[sysstat] status call %p (by name %p), event call %p (by name %p); first call now\n", a, na, c, nc); std::fflush(stdout);
+    for (;;) {
+        const unsigned long long t = ps3_qpc_us(), fl = cellGcm_flips_completed();
+        std::memset(st, 0, sizeof st);
+        const int r = sceSystemServiceGetStatus(st); const unsigned long long took = ps3_qpc_us() - t; const int m = g_pad_marked;
+        const char* why = first ? "at the start" : !frame0 && fl ? "at the first frame" : (r != was_r || std::memcmp(st, was, sizeof was)) ? "CHANGED" : m != was_m ? "the pad's mark changed" :
+                          t - said >= 5000000 && t - b0 < 180000000 ? "unchanged" : nullptr;
+        g_sys_over = r == 0 ? (st[4] || st[5]) : -1;
+        if (fl) frame0 = 1;
+        if (why && lines < 4000) {
+            lines++; said = t; int32_t n; std::memcpy(&n, st, 4);
+            std::printf("[sysstat] %s: answer 0x%08x, %d events waiting, over the title %u, in the background %u, raw", why, (unsigned)r, n, st[4], st[5]);
+            for (int i = 0; i < 16; i++) std::printf(" %02x", st[i]);
+            std::printf(", pad mark %d, took %llu us | %.3f s flip %llu\n", m, took, t / 1e6, fl);
+        }
+        first = 0; was_r = r; was_m = m; std::memcpy(was, st, sizeof was);
+        for (int k = 0; sceSystemServiceReceiveEvent && k < 8; k++) {
+            std::memset(ev, 0, 64);
+            const int e = sceSystemServiceReceiveEvent(ev);
+            if (e != 0) { if (e != ev_err) { ev_err = e; std::printf("[sysstat] event call answers 0x%08x (no event, or an error)\n", (unsigned)e); } break; }
+            if (evs++ < 1000) {
+                uint32_t kind; std::memcpy(&kind, ev, 4);
+                std::printf("[sysstat] EVENT 0x%08x%s, raw", kind, kind == 0x10000000u ? " (resumed)" : "");
+                for (int i = 4; i < 20; i++) std::printf(" %02x", ev[i]);
+                const unsigned long long te = ps3_qpc_us(); std::printf(" | %.3f s flip %llu\n", te / 1e6, (unsigned long long)cellGcm_flips_completed());
+            }
+        }
+        usleep(t - b0 < 180000000 ? 250000 : 1000000);
+    }
+}
+
 void poll_pad(int port, ps3recomp_host_pad* out)
 {
     struct pad p;
@@ -609,6 +640,50 @@ void poll_pad(int port, ps3recomp_host_pad* out)
     else if (!pad_player(port, &p)) { out->connected = 0; return; }
     if (port != 0 && (uint32_t)port >= pad_players()) { out->connected = 0; return; }
     out->connected = 1;
+    if (port == 0) {        /* the newest reading decides; no reading: as before */
+        const struct pad_reading* r = nullptr; const int n = pad_readings(&r);
+        if (n > 0) g_pad_marked = (r[n - 1].buttons & PAD_INTERCEPTED) ? 1 : 0;
+        out->intercepted = g_pad_marked == 1;
+        /* lab builds: a line under the counter, only while presses of X are being lost at the start-up notice (hs_pad_lost_press.h). The notice comes up at about flip 300 */
+        static const bool s_note = [] { const char* e = std::getenv("HS_PADLOG"); return e && *e == '1'; }();
+        if (s_note) {
+            static pad_lost_press s_lp; const int waits = !g_padlog_notice_taken && cellGcm_flips_completed() > 300, was = g_rsx_overlay_padnote; int show = waits ? was : 0;
+            for (int i = 0; i < n; i++) show = pad_lost_press_step(&s_lp, (r[i].buttons & PAD_INTERCEPTED) != 0, (r[i].buttons & PAD_CROSS) != 0, waits);
+            if (show != was) { g_rsx_overlay_padnote = show; std::printf("[padlog] 1 the line \"X LOST: PRESS PS\" goes %s | %.3f s flip %llu\n", show ? "on: two presses of X lost" : "off", ps3_qpc_us() / 1e6, cellGcm_flips_completed()); }
+        }
+    }
+    /* HS_PAD_FRESH=1 (off by default, never flown; needs HS_PADLOG=1 for the status): the stuck start-up notice. Flight 265's first start: the PS5 marked
+     * every reading as its own menu's for 16.5 s while it said that no menu was open; another controller was then taken at once (the first one's battery had died). Whether a fresh open helps is NOT known. Only while the
+     * notice waits for its first button (never in play), the mark standing for more than 3 s and the PS5 saying "no screen over the title, not in the
+     * background", close the pad and open it again for the same user. At most three times, 5 s apart. The log says whether the mark went. */
+    if (port == 0) {
+        static const bool s_fresh = [] { const char* e = std::getenv("HS_PAD_FRESH"); return e && *e == '1'; }();
+        if (s_fresh && pad_console_fresh && !g_padlog_notice_taken) {
+            static unsigned long long s_since, s_did; static int s_tries, s_seen; const unsigned long long t = ps3_qpc_us();
+            if (g_pad_marked != 1) {
+                if (s_did && !s_seen) { s_seen = 1; std::printf("[pad] opened afresh: the mark went %llu ms later | %.3f s\n", (t - s_did) / 1000, t / 1e6); }
+                s_since = 0;
+            } else {
+                if (!s_since) s_since = t;
+                if (cellGcm_flips_completed() > 300 && g_sys_over == 0 && t - s_since > 3000000 && (!s_did || t - s_did > 5000000) && s_tries < 3) {
+                    s_tries++; s_did = t; s_seen = 0;
+                    std::printf("[pad] marked for %llu ms with no screen over the title: closed and opened again, try %d of 3 | %.3f s flip %llu\n", (t - s_since) / 1000, s_tries, t / 1e6, (unsigned long long)cellGcm_flips_completed());
+                    std::printf("[pad] opened afresh: answer %d\n", pad_console_fresh());
+                }
+            }
+        }
+    }
+    /* HS_PAD_REOPEN=1 (off by default, never flown): a controller that gives no readings is reported to the game as not connected, as a PS3 does (the game then
+     * shows its own message), and the pad is opened again for the same user. Without it port 0 stays "connected, nothing pressed". */
+    if (port == 0) {
+        static const bool s_reopen = [] { const char* e = std::getenv("HS_PAD_REOPEN"); return e && *e == '1'; }();
+        if (s_reopen && pad_console_lost) {
+            const int lost = pad_console_lost(); static int s_lost; static int s_n;
+            if (lost != s_lost && s_n < 400) { s_n++; std::printf("[pad] the controller is %s | %.3f s flip %llu\n", lost ? "GONE: reported as not connected, opened again once a second" : "back", ps3_qpc_us() / 1e6, cellGcm_flips_completed()); }
+            s_lost = lost;
+            if (lost) out->connected = 0;      /* the rest goes on: the log and the picture combination look at the same poll */
+        }
+    }
     const uint32_t h = p.held;
     uint16_t b = 0;
     if (h & PAD_UP) b |= PS3RECOMP_PAD_UP;
@@ -628,6 +703,76 @@ void poll_pad(int port, ps3recomp_host_pad* out)
     if (p.l2 > 0.12f) b |= PS3RECOMP_PAD_L2;
     if (p.r2 > 0.12f) b |= PS3RECOMP_PAD_R2;
     out->buttons = b;
+    /* HS_PADLOG=1 (lab builds, cheap: a line only on a change). [padlog] 1 = the console, 2 = what the game is given (cellPad.c), 3 = what main makes
+     * of it (hs_hooks.cpp); all with the same clock and flip number. Also said here: a button that went down and up between two polls (only the
+     * newest reading of a poll reaches the game), the shell taking the pad away, and a gap of more than 100 ms between polls. */
+    if (port == 0) {
+        static const bool s_log = [] { const char* e = std::getenv("HS_PADLOG"); return e && *e == '1'; }();
+        if (s_log) {
+            static uint32_t s_was, s_shell; static int s_lines; static unsigned long long s_t, s_b0;
+            const unsigned long long t = ps3_qpc_us(), fl = cellGcm_flips_completed();
+            const struct pad_reading* r = nullptr; const int n = pad_readings(&r); uint32_t any = 0, shell = 0;
+            for (int i = 0; i < n; i++) { if (r[i].buttons & PAD_INTERCEPTED) shell = 1; else any |= r[i].buttons; }
+            if (n == 0) shell = s_shell;
+            /* flight 263: every reading of the first 27 s carried the shell's mark, and what was pressed under it was not said. Never given to the game */
+            { static uint32_t s_u; static int s_un;
+              for (int i = 0; i < n; i++) { const uint32_t u = (r[i].buttons & PAD_INTERCEPTED) ? r[i].buttons & ~(uint32_t)PAD_INTERCEPTED : 0;
+                  if (u != s_u && s_un < 2000) { s_un++; std::printf("[padlog] 1 console: pressed WHILE THE SHELL HAS THE PAD (not given to the game) %08x -> %08x | %.3f s flip %llu\n", s_u, u, t / 1e6, fl); }
+                  s_u = u; } }
+            const uint32_t lost = any & ~(h | s_was);
+            if ((h != s_was || lost || shell != s_shell || (s_t && t - s_t > 100000)) && s_lines < 20000 && (!s_b0 || t - s_b0 < 3600000000ull)) {
+                s_lines++;
+                std::printf("[padlog] 1 console: held %08x -> %08x, to the game %04x%s | %d readings, %llu ms since the last poll", s_was, h, (unsigned)b, shell ? ", THE SHELL HAS THE PAD" : "", n, s_t ? (t - s_t) / 1000 : 0);
+                if (lost) std::printf(", DOWN AND UP BETWEEN POLLS %08x", lost);
+                std::printf(" | %.3f s flip %llu\n", t / 1e6, fl);
+            }
+            s_was = h; s_shell = shell; s_t = t;
+            int user = -9, handle = -9, last = 0; unsigned fails = 0;
+            if (pad_console_state) pad_console_state(&user, &handle, &last, &fails);
+            /* the reading's undecoded bytes, marked readings too: at the first look and on a change, at most every 5 s */
+            { static unsigned char was[32], now[32]; static int got, lines2; static unsigned long long at; if (pad_console_raw && (!got || t - at > 5000000) && pad_console_raw(now) && (!got || std::memcmp(was, now, 32)) && lines2 < 400) {
+                got = 1; at = t; lines2++; std::memcpy(was, now, 32); std::printf("[padlog] 0 raw behind the clock:"); for (int i = 0; i < 32; i++) std::printf(" %02x", now[i]); std::printf(" | %.3f s\n", t / 1e6); } }
+            /* the console's own words about the controller (how it is connected, what it is): with the first reading, when one connects or goes, once a minute */
+            if (pad_console_info && pad_console_device) { static long long cnt = -1, con = -1; static unsigned long long at; long long v[10]; unsigned char d[32];
+                if (pad_console_info(0, v) && v[1] >= 0 && v[6] > 0 && (v[3] != cnt || v[2] != con || t - at > 60000000)) {
+                    cnt = v[3]; con = v[2]; at = t; const int rc = pad_console_device(0, d); const unsigned long long took = ps3_qpc_us() - t;
+                    std::printf("[padlog] 0 device, controller 1, handle %lld, connected %lld times: answer %d in %llu us, raw", v[1], v[3], rc, took); for (int i = 0; i < 32; i++) std::printf(" %02x", d[i]); std::printf(" | %.3f s\n", t / 1e6); } }
+            /* at the start-up notice: X on another player's controller (the game reads the first only), and whose press it was that the game took */
+            if (pad_console_info) { static int said_x[4], said_taken; long long v[10];
+                if (!g_padlog_notice_taken) for (int k = 1; k < 4; k++) { struct pad q; if (pad_player(k, &q) && (q.held & PAD_CROSS) && !said_x[k] && pad_console_info(k, v)) { said_x[k] = 1;
+                    std::printf("[padlog] 0 X on controller %d (user %lld, handle %lld): the game reads controller 1 only, so this one cannot answer the notice | %.3f s\n", k + 1, v[0], v[1], t / 1e6); } }
+                else if (!said_taken && pad_console_info(0, v)) { said_taken = 1;
+                    std::printf("[padlog] 4b answered by controller 1: user %lld, handle %lld, connected %lld times, mark %d | %.3f s\n", v[0], v[1], v[3], (int)g_pad_marked, t / 1e6); } }
+            /* what the console says about each controller: once when it is opened, once with its first reading, and on any change; any time of the run */
+            if (pad_console_info) for (int k = 0; k < 4; k++) {
+                static long long s_i[4][10]; static int s_have[4], s_ni; long long v[10];
+                if (!pad_console_info(k, v) || (!s_have[k] && v[1] < 0)) continue;
+                if (s_have[k] && v[0] == s_i[k][0] && v[1] == s_i[k][1] && v[2] == s_i[k][2] && v[3] == s_i[k][3] && v[7] == s_i[k][7] && v[8] == s_i[k][8]) continue;
+                if (s_ni < 400) { s_ni++;
+                    std::printf("[padlog] 0 controller %d: user %lld, handle %lld, %s, connected %lld times, first reading at %.3f s, newest %.3f s of its clock, %lld readings, opened %lld times",
+                                k + 1, v[0], v[1], v[2] < 0 ? "no reading yet" : v[2] ? "connected" : "NOT CONNECTED", v[3], v[4] / 1e6, v[5] / 1e6, v[6], v[7]);
+                    if (v[8] != s_i[k][8] && v[8]) std::printf(", ITS CLOCK JUMPED by %.3f s", v[9] / 1e6);
+                    std::printf(" | %.3f s flip %llu\n", t / 1e6, fl); }
+                s_have[k] = 1; std::memcpy(s_i[k], v, sizeof v);
+            }
+            /* readings stop or fail: said once when it starts and once when it ends, at any time of the run */
+            static unsigned long long s_got; static int s_dry, s_said;
+            if (!s_got) s_got = t;
+            if (n > 0) { if (s_dry) { s_dry = 0; std::printf("[padlog] 1 console: READINGS ARE BACK after %llu ms | %.3f s flip %llu\n", (t - s_got) / 1000, t / 1e6, fl); } s_got = t; }
+            else if (!s_dry && t - s_got > 500000 && s_said < 200) { s_dry = 1; s_said++;
+                std::printf("[padlog] 1 console: NO READINGS for 500 ms: user %d, handle %d, last answer 0x%08x, %u failed reads so far | %.3f s flip %llu\n", user, handle, (unsigned)last, fails, t / 1e6, fl); }
+            /* a stuck start (flights 237, 262) changes nothing, so say every 5 s for the first 3 minutes what the console gives us at all */
+            static unsigned long long s_bt; static unsigned s_polls, s_reads, s_empty, s_taken, s_off;
+            if (!s_b0) s_b0 = s_bt = t;
+            s_polls++; s_reads += (unsigned)n; s_empty += n == 0;
+            for (int i = 0; i < n; i++) { if (r[i].buttons & PAD_INTERCEPTED) s_taken++; if (!r[i].connected) s_off++; }
+            if (t - s_bt >= 5000000 && t - s_b0 < 180000000) {
+                std::printf("[padlog] 1 console, 5 s: %u polls, %u readings (%u polls without any), %u with the shell's mark, %u not connected; pads connected %x; user %d, handle %d, last answer 0x%08x, %u failed reads; held %08x | %.3f s flip %llu\n",
+                            s_polls, s_reads, s_empty, s_taken, s_off, (unsigned)pad_players(), user, handle, (unsigned)last, fails, h, t / 1e6, fl);
+                s_polls = s_reads = s_empty = s_taken = s_off = 0; s_bt = t;
+            }
+        }
+    }
     /* SELECT+L1 (on the DualSense: touch pad click + L1), the PS3 logger's combination: a picture of
      * the next frame into the title's folder, hs-shot-<launch>-<n>.ppm, once per press (the backend
      * logs "[shot] n: path" when it is written; pulled over FTP afterwards). The game sees the buttons too. */
@@ -643,8 +788,8 @@ void poll_pad(int port, ps3recomp_host_pad* out)
     }
     /* L3+R3 (both sticks in): start the profiler's 20 s window, once */
     if (port == 0 && (h & PAD_L3) && (h & PAD_R3)) {
-        static bool s_fired;
-        if (!s_fired) {
+        static bool s_fired; static const bool s_auto = std::getenv("HS_SAMPLE_ARMY") != nullptr;      /* the windows start by themselves then */
+        if (!s_fired && !s_auto) {
             s_fired = true;
             ps3_sample_trigger();
             ps3_ft_trigger();
@@ -659,7 +804,7 @@ void poll_pad(int port, ps3recomp_host_pad* out)
      * yaw rate in deg/s negated * 123/90 + 512. HS_PS5_MOTION=0: at rest. */
     out->has_motion = g_motion;
     if (g_motion) {
-        /* As before 12-09 (Russ 12-15: the 12-09 tilt change "made aiming up break"; reverted):
+        /* As before 12-09 (12-15: the 12-09 tilt change broke aiming up in play; reverted):
          * the G word from gyro X again, and no tilt gain / pitch offset code (HS_TILT_GAIN*,
          * HS_TILT_PITCH0 are ignored now). The motion readout below stays. */
         out->sensor[0] = ten_bit(-p.accel_x * 113.0f + 512.0f);
@@ -880,7 +1025,7 @@ static int g_pin_on;
  * there is) waited behind the SPU workers and the main thread: flight 51
  * played 31-50 audio holes per 5 s in the fight ("[audio-rate] ... holes",
  * the guest late filling its port -- the host mixer itself is never short),
- * the sputter Russ hears when the cannonballs land. The FMOD mixer and stream
+ * the sputter heard when the cannonballs land. The FMOD mixer and stream
  * threads, the FMOD SPU mixer and the host mix thread get this priority
  * (Sony: 256 highest .. 767 lowest). They sleep between blocks, so they take
  * a core only for the few hundred microseconds a block needs. */
@@ -957,6 +1102,10 @@ static char g_ca_names[256]; static int g_ca_ab = 0; static volatile int g_ca_st
  * thread landing on a worker's sibling. HS_RSX_ALONE_AB=1: on and off in turns of
  * HS_MAIN_EXCL_SECS seconds, logged as [rsx-alone] on|off. Rides on HS_AUDIO_EXCL's path. */
 static int g_ra_cpu = -1, g_ra_ab = 0; static volatile int g_ra_state = 0;
+/* HS_AUDIO_SIDE=1 (off by default): the FMOD mixer's PPU thread and the output's "audio mix" thread run on the SPU mixer's
+ * sibling CPU (HS_AUDIO_CPU ^ 1, idle under HS_AUDIO_EXCL) instead of sharing CPUs with the game. HS_AUDIO_SIDE_AB=1: on and
+ * off in turns of HS_MAIN_EXCL_SECS seconds, first turn off, logged as [audio-side] on|off. Rides on HS_AUDIO_EXCL's path. */
+static int g_as_on = 0, g_as_ab = 0; static volatile int g_as_state = 0;
 /* HS_MAIN_LEND=1 (port/ext/hs_hooks.cpp; off by default): while the main thread sits in a long job
  * wait, one job worker (the 'spurs pm' thread that registered last) is moved onto the main thread's
  * core, and back to its own set when the wait ends. The scheduler puts it on the idle sibling; the
@@ -1012,6 +1161,7 @@ static bool ca_match(const char* name)
 }
 static uint64_t mx_effective(uint64_t m)
 {
+    if ((m >> 61) & 1) { m &= ~(1ull << 61); if (g_as_state) return 1ull << (g_audio_cpu ^ 1); }     /* bit 61: HS_AUDIO_SIDE's two threads */
     if ((m >> 62) & 1) { m &= ~(1ull << 62); if (g_ra_state) return 1ull << g_ra_cpu; }          /* bit 62: the render thread */
     else if (g_ra_state && (m & ~(1ull << 63) & ~(1ull << g_ra_cpu))) m &= ~(1ull << g_ra_cpu);
     if ((m >> 63) & 1) { m &= ~(1ull << 63); if (g_ca_state && (m & 0xFFull)) m &= 0xFFull; }   /* bit 63: a cluster-A thread */
@@ -1047,7 +1197,8 @@ static void mx_apply_all(void)
     int ok = 0;
     for (int i = 0; i < g_mx_n; i++) if (scePthreadSetaffinity(g_mx_thr[i], mx_effective(g_mx_mask[i])) == 0) ok++;
     pthread_mutex_unlock(&g_mx_lock);
-    if (g_ra_ab) std::printf("[rsx-alone] %s (%d of %d threads moved)\n", g_ra_state ? "on" : "off", ok, g_mx_n);
+    if (g_as_ab) std::printf("[audio-side] %s (%d of %d threads moved)\n", g_as_state ? "on" : "off", ok, g_mx_n);
+    else if (g_ra_ab) std::printf("[rsx-alone] %s (%d of %d threads moved)\n", g_ra_state ? "on" : "off", ok, g_mx_n);
     else if (g_ca_ab) std::printf("[cluster-a] %s (%d of %d threads moved)\n", g_ca_state ? "on" : "off", ok, g_mx_n);
     else if (g_main_core_b) std::printf("[mainexcl] core %d (%d of %d threads moved)\n", g_main_core, ok, g_mx_n);
     else std::printf("[mainexcl] %s (%d of %d threads moved)\n", g_main_excl_state ? "on" : "off", ok, g_mx_n);
@@ -1056,7 +1207,8 @@ static void* mx_toggler(void*)
 {
     for (;;) {
         sleep((unsigned)g_main_excl_secs);
-        if (g_ra_ab) g_ra_state = !g_ra_state;
+        if (g_as_ab) g_as_state = !g_as_state;
+        else if (g_ra_ab) g_ra_state = !g_ra_state;
         else if (g_ca_ab) g_ca_state = !g_ca_state;
         else if (g_main_core_b) g_main_core = g_main_core ? 0 : g_main_core_b;   /* the main core moves, exclusion stays on */
         else g_main_excl_state = !g_main_excl_state;
@@ -1099,7 +1251,7 @@ static void* super_reporter(void*)
     }
     return nullptr;
 }
-static void pin_place(const char* name)
+static void pin_place_1(const char* name)
 {
     if (!std::strcmp(name, "ppu main")) g_tls_main_thread = pthread_self();   /* the TLS census */
     hs_tls_fast_named_thread(!std::strcmp(name, "ppu main"));       /* HS_TLS_FAST: this thread's own table */
@@ -1141,7 +1293,8 @@ static void pin_place(const char* name)
         }
         if (!is_main && ca_match(name)) m |= 1ull << 63;   /* mx_effective keeps it in cluster A while g_ca_state */
         if (g_ra_cpu >= 0 && !std::strcmp(name, "rsx frame")) m |= 1ull << 62;   /* mx_effective: that CPU alone while g_ra_state */
-        if ((g_main_excl || g_ca_names[0] || g_ra_cpu >= 0) && !is_main) mx_register(m);
+        if (g_as_on && (!std::strcmp(name, "audio mix") || !std::strncmp(name, "ppu FMOD mixer", 14))) m |= 1ull << 61;
+        if ((g_main_excl || g_ca_names[0] || g_ra_cpu >= 0 || g_as_on) && !is_main) mx_register(m);
         if (g_main_excl == 1 && !std::strcmp(name, "spurs pm")) {   /* HS_MAIN_LEND's worker: the newest */
             __atomic_store_n(&g_lend_have, 0, __ATOMIC_RELEASE);
             g_lend_thr = pthread_self(); g_lend_mask = m;
@@ -1181,6 +1334,36 @@ static void pin_place(const char* name)
     if (__atomic_add_fetch(&g_pin_logged, 1, __ATOMIC_RELAXED) <= 64)
         std::printf("[ps5] pin '%s' -> 0x%llx%s\n", name, (unsigned long long)mask, rc == 0 ? "" : " FAILED");
 }
+/* The drawing stage's processor (RSX_STAGE_STATES, cpu=<n>): the calling thread on that one alone, -1 = where it was. The sound mixer's own is refused. */
+extern "C" int ps3_host_thread_cpu(int cpu)
+{
+    static uint64_t was;      /* one thread asks: the drawing stage */
+    if (!was) scePthreadGetaffinity(pthread_self(), &was);
+    if (cpu < 0) return scePthreadSetaffinity(pthread_self(), was);
+    if (cpu > 12 || cpu == g_audio_cpu) return -1;
+    return scePthreadSetaffinity(pthread_self(), 1ull << cpu);
+}
+/* What the system really gives each kind of thread (the question after flight 216: is there no turn-taking on the PS5?): one line per
+ * thread name, as it signs in, read back from the system. FIFO = 1 takes no turns; RR = 3 can be asked for (HS_SCHED_RR=1, flown in
+ * flights 17 and 22c: no change in FPS). */
+static void pin_place(const char* name)
+{
+    pin_place_1(name);
+    static char seen[40][32]; static volatile int n;
+    char cut[32]; std::snprintf(cut, sizeof cut, "%s", name);
+    if (char* q = std::strchr(cut, ':')) *q = 0;
+    const int k = __atomic_load_n(&n, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < k && i < 40; i++) if (!std::strcmp(seen[i], cut)) return;
+    if (k >= 40) return;
+    const int me = __atomic_fetch_add(&n, 1, __ATOMIC_ACQ_REL);      /* two at once: at worst a name twice */
+    if (me >= 40) return;
+    std::memcpy(seen[me], cut, sizeof cut);
+    int pol = -1; sched_param sp; std::memset(&sp, 0, sizeof sp); uint64_t cpus = 0;
+    pthread_getschedparam(pthread_self(), &pol, &sp);
+    scePthreadGetaffinity(pthread_self(), &cpus);
+    std::printf("[ps5] sched '%s': policy %s, priority %d, CPUs 0x%llx\n", cut, pol == SCHED_FIFO ? "FIFO" : pol == SCHED_RR ? "RR" : "other",
+                sp.sched_priority, (unsigned long long)cpus);
+}
 
 /* ---------------------------------------------------------------------------
  * Guest-memory TLB probe (flight 27). Guest memory is committed through
@@ -1200,6 +1383,34 @@ extern "C" int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
 extern "C" int32_t sceKernelMapDirectMemory(void** address, size_t length, int protection, int flags,
                                             int64_t start, size_t alignment);
 extern "C" int64_t sceKernelGetDirectMemorySize(void);
+extern "C" int32_t sceKernelAvailableDirectMemorySize(int64_t search_start, int64_t search_end, size_t alignment,
+                                                      int64_t* physical_start, size_t* available);
+extern "C" int32_t sceKernelAvailableFlexibleMemorySize(size_t* available);
+/* HS_MEM_LINE=<s> (lab, off by default, measures only): every <s> seconds, how much memory the console still has: the largest
+ * free piece of direct memory (graphics memory, the guest's memory and malloc all come out of that one pool), flexible memory,
+ * and what malloc's heap holds. Asked for by the size of the resident geometry pool (PS3RECOMP_VK_GEO_MB). */
+struct hs_ps5_heap_stats { uintptr_t range_base; size_t range_bytes, mapped_bytes, peak_bytes; unsigned segments; unsigned long long libc_fallbacks; unsigned arenas; };
+extern "C" void ps5_heap_stats(struct hs_ps5_heap_stats* stats);      /* ps5platform/heap.h */
+static void* mem_line_main(void* arg)
+{
+    const unsigned every = (unsigned)(uintptr_t)arg;
+    for (;;) {
+        int64_t at = 0; size_t big = 0, flex = 0; hs_ps5_heap_stats h; std::memset(&h, 0, sizeof h);
+        const int64_t all = sceKernelGetDirectMemorySize();
+        const int rc = sceKernelAvailableDirectMemorySize(0, all, 0x10000, &at, &big);
+        const int rf = sceKernelAvailableFlexibleMemorySize(&flex);
+        ps5_heap_stats(&h);
+        std::printf("[mem] direct memory %lld MB in all, largest free piece %zu MB (rc %d); flexible free %zu MB (rc %d); malloc heap %zu MB, most so far %zu MB, %llu calls it could not serve\n",
+                    (long long)(all >> 20), big >> 20, rc, flex >> 20, rf, h.mapped_bytes >> 20, h.peak_bytes >> 20, h.libc_fallbacks);
+        sleep(every);
+    }
+    return nullptr;
+}
+static void mem_line_start(void)
+{
+    const char* e = std::getenv("HS_MEM_LINE"); const int n = e ? std::atoi(e) : 0; pthread_t t;
+    if (n > 0 && pthread_create(&t, nullptr, mem_line_main, (void*)(uintptr_t)n) == 0) pthread_detach(t);
+}
 extern "C" int32_t sceKernelMunmap(void* address, size_t length);
 
 static double chase_ns(uint8_t* mem, size_t bytes)
@@ -1390,7 +1601,16 @@ extern "C" int ps5_title_main(void)
     if (!std::freopen(logpath, "a", stderr)) say("%s: stderr not redirected", logpath);
     setvbuf(stdout, nullptr, _IOLBF, 0);
     setvbuf(stderr, nullptr, _IONBF, 0);
-    std::printf("[ps5] Heavenly Sword (recompiled) on the PS5, %s -- launch %d\n", __DATE__ " " __TIME__, launch);
+#ifndef HS_BUILD_STAMP                       // the builder passes its version, so the same source gives the same program
+#define HS_BUILD_STAMP __DATE__ " " __TIME__
+#endif
+    char flight[16] = "not given";                       /* HS_FLIGHT= in hs-env.txt, for the log's first line */
+    if (FILE* e = std::fopen("/app0/hs-env.txt", "r")) {
+        char l[512];
+        while (std::fgets(l, sizeof l, e)) if (!std::strncmp(l, "HS_FLIGHT=", 10)) { l[10 + std::strcspn(l + 10, "\r\n")] = 0; std::snprintf(flight, sizeof flight, "%.15s", l + 10); }
+        std::fclose(e);
+    }
+    std::printf("[ps5] FLIGHT %s, log %d: Heavenly Sword (recompiled) on the PS5, %s -- launch %d\n", flight, launch, HS_BUILD_STAMP, launch);
     sleep_probe();
     prim_bench();
     tlb_probe();
@@ -1398,6 +1618,13 @@ extern "C" int ps5_title_main(void)
     read_env_file();
     /* a row of test flights that advances by itself at each launch (hs_lineup.h; no hs-lineup.txt: nothing) */
     hs_lineup_apply("/app0", [](const char* m) { say("%s", m); });
+    hs_env_best([](const char* m) { say("%s", m); });       /* what neither names, before the threads, the clock and the per-thread variables are set up */
+    /* what resting in a wait loop costs here (flight 272): HS_WAIT_PROBE=1 in hs-env.txt, about a second at start-up, prints only */
+    if (const char* wp = std::getenv("HS_WAIT_PROBE"); wp && *wp == '1') {
+        uint64_t mask = 0; scePthreadGetaffinity(pthread_self(), &mask);
+        hs_wait_probe::run(stdout);
+        scePthreadSetaffinity(pthread_self(), mask ? mask : 0x1fffull);
+    }
     log_buffered();
     /* Thread placement: HS_PIN=1 in hs-env.txt. PARKED: flights 22, 22b, 22c
      * all froze entering gameplay with it on (even under SCHED_RR); unpinned
@@ -1431,7 +1658,12 @@ extern "C" int ps5_title_main(void)
          * Without turns the render thread is alone from its first moment, helpers included. */
         g_ra_state = g_ra_cpu >= 0 && !g_ra_ab;
         if (g_ra_cpu >= 0) std::printf("[ps5] HS_RSX_ALONE cpu %d%s\n", g_ra_cpu, g_ra_ab ? " (A/B)" : "");
-        if (g_main_excl == 2 || g_main_excl == 3 || g_ca_ab || g_ra_ab) { pthread_t th; if (pthread_create(&th, nullptr, mx_toggler, nullptr) == 0) pthread_detach(th); }
+        if (const char* a = std::getenv("HS_AUDIO_SIDE")) g_as_on = std::atoi(a) == 1 && g_audio_excl && g_audio_cpu >= 0 && g_audio_cpu < 12;
+        if (const char* a = std::getenv("HS_AUDIO_SIDE_AB")) g_as_ab = std::atoi(a) == 1 && g_as_on;
+        if (g_as_ab && (g_main_excl == 2 || g_main_excl == 3 || g_ca_ab || g_ra_ab)) { std::printf("[ps5] HS_AUDIO_SIDE_AB needs the other A/B switches off: A/B off\n"); g_as_ab = 0; }
+        g_as_state = g_as_on && !g_as_ab;
+        std::printf("[ps5] HS_AUDIO_SIDE %d%s\n", g_as_on, g_as_on ? (g_as_ab ? ": FMOD's PPU mixer thread and the output thread on the SPU mixer's sibling CPU, in turns" : ": FMOD's PPU mixer thread and the output thread on the SPU mixer's sibling CPU") : " (off)");
+        if (g_main_excl == 2 || g_main_excl == 3 || g_ca_ab || g_ra_ab || g_as_ab) { pthread_t th; if (pthread_create(&th, nullptr, mx_toggler, nullptr) == 0) pthread_detach(th); }
         if (const char* a = std::getenv("PS3_VA_SUPER_REPORT")) g_super_secs = std::atoi(a);
         if (g_super_secs > 0) { pthread_t th; if (pthread_create(&th, nullptr, super_reporter, nullptr) == 0) pthread_detach(th); }
         std::printf("[ps5] PS3_VA_SUPER %s, PS3_VA_SUPER_REPORT %d\n", std::getenv("PS3_VA_SUPER") ? std::getenv("PS3_VA_SUPER") : "(off)", g_super_secs);
@@ -1451,6 +1683,10 @@ extern "C" int ps5_title_main(void)
         std::printf("[ps5] HS_PIN %d: %s\n", pin,
                     pin == 2 ? "core 0 kept for ppu main (unpinned); every other named thread on CPUs 2-12"
                   : pin == 1 ? "ppu main on core 0, SPURS on CPUs 1-7, the rest on CPUs 2-12" : "off");
+    }
+    {   /* lab builds: what the PS5 says about its menu, [sysstat] */
+        const char* e = std::getenv("HS_PADLOG"); const char* q = std::getenv("HS_SYSSTAT"); pthread_t th;      /* HS_SYSSTAT=0: neither call is made */
+        if (e && *e == '1' && !(q && *q == '0') && pthread_create(&th, nullptr, system_status_log, nullptr) == 0) pthread_detach(th);
     }
     /* The thread-local census (flight 41): HS_TLSCOUNT=1 in hs-env.txt. Off by
      * default: it costs the SPU threads measurably (flight 41 12.8 FPS). */
@@ -1477,6 +1713,7 @@ extern "C" int ps5_title_main(void)
         std::printf("[ps5] HS_PTHREAD_WATCH %s (anchor %p)\n", on ? "on: [pthread] every 10 s" : "off", (void*)&g_pt_anchor);
     }
     crash_report_install();
+    mem_line_start();
     /* Freeze watchdog (flight 42, HS_FREEZE_WATCH=0 turns it off): no guest
      * flip for 10 s -> where every guest thread is (lr, r3, sp, stack), once
      * per stall. Flight 41's second launch froze mid-fight (the main thread
@@ -1486,10 +1723,11 @@ extern "C" int ps5_title_main(void)
         const char* e = std::getenv("HS_FREEZE_WATCH");
         const int on = e ? (*e != '0') : 1;
         if (on) {
-            pthread_t th;
-            if (pthread_create(&th, nullptr, freeze_watch, nullptr) == 0) pthread_detach(th);
-        }
-        std::printf("[ps5] HS_FREEZE_WATCH %s\n", on ? "on: no flip for 10 s -> guest thread report" : "off");
+            char fp[128]; std::snprintf(fp, sizeof fp, "/app0/hs-freeze-%d.txt", launch);
+            const char* q = std::getenv("HS_FREEZE_PRIO");
+            const int rc = ps3_freeze_watch_start(fp, 10, q && *q ? std::atoi(q) : 400, cellGcm_flip_request_count, freeze_mem_dump);
+            std::printf("[ps5] HS_FREEZE_WATCH on: no flip for 10 s -> where every thread is, in %s%s\n", fp, rc ? " (FAILED to start)" : "");
+        } else std::printf("[ps5] HS_FREEZE_WATCH off\n");
     }
     /* SCHED_RR for every thread: HS_SCHED_RR=1 in hs-env.txt. (Flight 17's
      * A/B, FIFO 8.6 vs RR 8.8 FPS -- no change; off by default.) */
@@ -1548,17 +1786,17 @@ extern "C" int ps5_title_main(void)
      * WWSJOB_RZ_MODS, whatever hs-env.txt says. */
     hs_defaults_rz_mods();
     setenv("HS_FMOD_NATIVE", "1", 0);
-    /* flight 109 (Russ: physics looked normal, 3 runs incl. ragdolls): the main thread takes
+    /* flight 109 (played: physics looked normal, 3 runs incl. ragdolls): the main thread takes
      * Havok's SPU collide jobs while it waits in the physics step (port/ext/hs_hooks.cpp,
      * mode 3), about +1.4 FPS in fights by in-session A/B. hs-env HS_HK_MODE= (empty)
      * restores the game's rules. */
     setenv("HS_HK_MODE", "3", 0);
-    /* flight 112 (Russ: two 2-2 runs "played like a dream"): the cheaper job kick in
+    /* flight 112 (two smooth 2-2 runs): the cheaper job kick in
      * cellSpursReadyCountStore (wake after unlocking, only if no kick is pending), +1.6 FPS
      * over neighbouring 20 s turns in both runs. hs-env SPURS_KICK_FAST=0 restores the old
      * kick; SPURS_KICK_FAST_AB=<s> alternates. */
     setenv("SPURS_KICK_FAST", "1", 0);
-    /* flights 115-116 (Russ: 2-2 second wave 34.5 then 36.4, worst 30 s 33.1 then 35.1): the
+    /* flights 115-116 (2-2 second wave 34.5 then 36.4, worst 30 s 33.1 then 35.1): the
      * game's vector memcpy func_00B37824 native (exact, Kimi's N5) and the list walks
      * prefetched from the previous frame's order (prefetches only, game state unchanged;
      * +1.8 and +3.2 FPS by in-session A/B). hs-env HS_VCOPY=0 / HS_HIER_PF=0 /
@@ -1571,7 +1809,7 @@ extern "C" int ps5_title_main(void)
      * (15392 against 258 calls in one PC fight). HS_HK_QUIET=1 skips those fires inside that
      * handler, as on the PS3. hs-env HS_HK_QUIET=0 restores flights 111-118. */
     setenv("HS_HK_QUIET", "1", 0);
-    /* flight 178 (12-12, Russ: five Dawn Siege starts, no bomb bounces, none vanishes): with the quiet
+    /* flight 178 (12-12, played: five Dawn Siege starts, no bomb bounces, none vanishes): with the quiet
      * rule main also queues the contact events the SPU collide job queues for the game (the catapult
      * bomb's explode-on-impact hears of its hit through them). hs-env HS_HK_NOTES=0 = flights 119-177. */
     setenv("HS_HK_NOTES", "1", 0);
@@ -1597,7 +1835,7 @@ extern "C" int ps5_title_main(void)
     mkdir("/app0/gamedata", 0777);
     /* Bench mode: /app0/hs-bench.txt present. The PC bench's run, unattended:
      * a separate save root restored every launch from /app0/bench-save (the
-     * PC's frozen fresh-english snapshot; Russ's own saves are not touched),
+     * PC's frozen fresh-english snapshot; the player's own saves are not touched),
      * and the same START presses counted in flips (PAD_CLOCK=flips: a slower
      * boot presses on the same screens). Nobody touches the controller; the
      * game starts a new game and plays into the prologue battle by itself. */
@@ -1667,7 +1905,7 @@ extern "C" int ps5_title_main(void)
     setenv("PS3RECOMP_USLEEP_SPIN_US", "100", 0);
     /* Flight 49: the audio's health every 5 s (libs/audio/cellAudio.c): holes
      * (a silent block right after one with sound: the game's audio engine
-     * late with it) and frames the console's output found missing. Russ hears
+     * late with it) and frames the console's output found missing. In play there is
      * a regular "skipping CD" chop on explosions and catapults; the PC's same
      * battle has 0-1 holes per 5 s. AUDIO_RATE= (empty) in hs-env.txt: off. */
     setenv("AUDIO_RATE", "1", 0);
@@ -1695,15 +1933,14 @@ extern "C" int ps5_title_main(void)
      * 4-7 ms mix per locked section, several sections per sound. The console
      * runs the code between those sections ~3x slower than the PC, so the
      * limits are longer here than the PC's 30 / 400 / 500 us.
-     * MUTEX_POLITE_LOG=1 in hs-env.txt: [mutex-polite] says every 2 s what it
-     * did. Off unless asked for: the line is written while holding a lock that
-     * other threads wait on without giving their CPU away. MUTEX_POLITE=0: off. */
+     * MUTEX_POLITE=0 in hs-env.txt: off. */
     setenv("MUTEX_POLITE_GRACE_US", "60", 0);
     setenv("MUTEX_POLITE_IN_US", "1000", 0);
     setenv("MUTEX_POLITE_CAP_US", "1500", 0);
+    /* MUTEX_POLITE_LOG=1 in hs-env.txt: the [mutex-polite] line every 2 s (lab only since the flight 216 freeze) */
     read_env_file();
     hs_lineup_apply("/app0", [](const char* m) { say("%s", m); });   /* the flight's settings again, over the second read */
-    hs_env_best([](const char* m) { say("%s", m); });       /* what neither names: the best proven values */
+    hs_env_best([](const char* m) { say("%s", m); });       /* once more, after the file's second reading */
     std::printf("[ps5] launch %d: WWSJOB_KERNEL_POKE=%s WWSJOB_NATIVE_LINGER_US=%s\n", launch,
                 std::getenv("WWSJOB_KERNEL_POKE") ? std::getenv("WWSJOB_KERNEL_POKE") : "(off)",
                 std::getenv("WWSJOB_NATIVE_LINGER_US") ? std::getenv("WWSJOB_NATIVE_LINGER_US") : "(default 200)");

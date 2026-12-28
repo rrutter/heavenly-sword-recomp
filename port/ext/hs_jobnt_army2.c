@@ -494,7 +494,7 @@ static void army2_memo_tick(spu_context* ctx)
     static int s_init;
     if (__builtin_expect(!__atomic_load_n(&s_init, __ATOMIC_ACQUIRE), 0)) {
         static int s_lock;
-        while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) { }
+        while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();   /* the holder prints: give up the CPU */
         if (!s_init) {
             const char* b = getenv("HS_ARMY2_SKIP_BREAK");
             if (b && *b == '1') { g_skip_break = 1; fprintf(stderr, "[army2-skip] HS_ARMY2_SKIP_BREAK=1: the helper's test is WRONG on purpose\n"); }

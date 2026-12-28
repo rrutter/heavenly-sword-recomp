@@ -56,16 +56,21 @@ extern unsigned char g_spu_coh_pages[];
 #endif
 #endif
 
+#ifdef HS_PN_LAB            /* the lab's memory traps (cmake -DHS_PN_LAB=ON with native main): not in a player's program */
+#include "hs_trap.h"
+#else
+#define HS_TRAP_ST(ea, n, v) ((void)0)
+#endif
 #if HS_MM_EXP >= 5
 /* Flagged page: today's check and store, out of line. Defined before the renames
  * at the end of this file, so vm_write*_inl are the ppu_recomp.h originals. They
  * take their own snapshot of the memory map: passing the caller's (&_mm) would
  * force every lifted function that stores to build the whole snapshot in memory
  * (PS5 compiler, ppu_recomp_012.o: 23.4 KB of code at level 4 became 48.2 KB). */
-__attribute__((noinline)) static void hs_x_w8_cold (uint64_t a, uint8_t  v) { vm_write8_inl (a, v); }
-__attribute__((noinline)) static void hs_x_w16_cold(uint64_t a, uint16_t v) { vm_write16_inl(a, v); }
-__attribute__((noinline)) static void hs_x_w32_cold(uint64_t a, uint32_t v) { vm_write32_inl(a, v); }
-__attribute__((noinline)) static void hs_x_w64_cold(uint64_t a, uint64_t v) { vm_write64_inl(a, v); }
+__attribute__((noinline)) static void hs_x_w8_cold (uint64_t a, uint8_t  v) { HS_TRAP_ST(a, 1, v); vm_write8_inl (a, v); }
+__attribute__((noinline)) static void hs_x_w16_cold(uint64_t a, uint16_t v) { HS_TRAP_ST(a, 2, v); vm_write16_inl(a, v); }
+__attribute__((noinline)) static void hs_x_w32_cold(uint64_t a, uint32_t v) { HS_TRAP_ST(a, 4, v); vm_write32_inl(a, v); }
+__attribute__((noinline)) static void hs_x_w64_cold(uint64_t a, uint64_t v) { HS_TRAP_ST(a, 8, v); vm_write64_inl(a, v); }
 #define HS_X_SLOW8(m, a, v)  hs_x_w8_cold(a, v)
 #define HS_X_SLOW16(m, a, v) hs_x_w16_cold(a, v)
 #define HS_X_SLOW32(m, a, v) hs_x_w32_cold(a, v)
@@ -203,7 +208,7 @@ static inline void hs_x_noted(uint64_t a, uint32_t n)
 {
     const uint32_t ea = (uint32_t)a;
     if (__builtin_expect((g_spu_coh_pages[ea >> 12] | g_spu_coh_pages[(uint32_t)(ea + (n - 1u)) >> 12]) != 0, 0))
-        vm_swatch_note(ea, n);
+    {   HS_TRAP_ST(ea, n, 0); vm_swatch_note(ea, n); }
 }
 static inline void vm_raw_st16_x(uint64_t ea, const void* src)
 {

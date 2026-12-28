@@ -108,7 +108,7 @@ def transform(text):
 def main():
     check = '--check' in sys.argv
     for p in [a for a in sys.argv[1:] if not a.startswith('--')]:
-        raw = open(p, newline='').read()
+        raw = open(p, newline='', encoding="utf-8").read()
         nl = '\r\n' if '\r\n' in raw else '\n'
         t = raw.replace('\r\n', '\n')
         if 'PPU_NV_LD(' in t:
@@ -118,6 +118,6 @@ def main():
         print('%s: %d functions, %d use r14-r31, %d non-call ctx lines, left %d'
               % (p, funcs, changed, other, left))
         if not check:
-            open(p, 'w', newline='').write(res.replace('\n', nl))
+            open(p, 'w', newline='', encoding="utf-8").write(res.replace('\n', nl))
 
 main()

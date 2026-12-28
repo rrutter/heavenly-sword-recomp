@@ -67,7 +67,7 @@ def promote(body_lines, nl):
 
 def main():
     path, names = sys.argv[1], sys.argv[2:]
-    src = open(path, newline="").read()
+    src = open(path, newline="", encoding="utf-8").read()
     nl = "\r\n" if "\r\n" in src[:4096] else "\n"
     lines = src.splitlines(keepends=True)
     head = re.compile(r"^(?:static )?void (\w+)\(spu_context\* ctx\) \{\s*$")
@@ -84,7 +84,7 @@ def main():
         out.extend(new if new is not None else lines[i + 1:j])
         n_done += new is not None
         i = j
-    open(path, "w", newline="").write("".join(out))
+    open(path, "w", newline="", encoding="utf-8").write("".join(out))
     print("promoted %d function(s) in %s" % (n_done, path))
 
 

@@ -2,6 +2,7 @@
 """public_export.py -- copy the public parts of this repo into three fresh folders.
 
     python -I scripts/public_export.py <out dir>
+    python -I scripts/public_export.py --words <folder>     (only the private words, over a finished folder: the SDK's public form)
 
 Makes <out>/hs-recomp (the port, scripts, PS5 title, builder), <out>/hs-native (the
 hand-written fast versions of hot game functions) and <out>/hs-decrypt (the removable
@@ -12,7 +13,7 @@ to the public repos (the script prints the commands).
 
 The out folders must not exist yet (no deleting here).
 """
-import fnmatch, os, shutil, subprocess, sys
+import fnmatch, os, re, shutil, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -23,11 +24,55 @@ EXTRA = ['builder/', 'decryption/', 'scripts/jm_tree_patch.py', 'scripts/public_
 
 # never out (private notes, history, measurements, generated game code)
 PRIVATE = ['.gitignore', 'CLAUDE.md', 'FIXES.md', 'diary.md', 'README.md', 'kimik3*', 'docs/*', 'run/*', 'swarm/*',
+           # native main: the lab's tools and censuses; the builder needs only the six files of PRIVATE_OK below
+           'scripts/native/*', 'port/ext/hs_trap*', 'port/ext/hs_longwait.cpp', 'port/ext/hs_pn_junk*', 'port/ext/hs_fight.cpp',
            'wt-*', 'port/ext/*.inc', '*/__pycache__/*', '*.pyc', 'disc-path.txt', 'game/*', 'play/*']
-PRIVATE_OK = ['port/ext/hs_army2_skip_call.inc']   # a hand-written call line, no game code
+PRIVATE_OK = ['port/ext/hs_army2_skip_call.inc',   # a hand-written call line, no game code
+              'scripts/native/ppu_ir.py', 'scripts/native/ppu_flow.py', 'scripts/native/ppu_solve.py', 'scripts/native/ppu_native.py',
+              'scripts/native/late_points_pn.py', 'scripts/native/edition_native.py']
+
+# the lab's own tools and log readers: nothing in the builder or the build files asks for them
+PRIVATE += ['Play 5-1 check.cmd', 'ps5title/geo_probe/*', 'scripts/ps5/geo_probe*', 'scripts/fight_points.py', 'scripts/infn.py', 'scripts/ps5_pull.py',
+            'scripts/test_hold/*', 'scripts/anim_late.py', 'scripts/anim_late_turns.py', 'scripts/cullwhen.py', 'scripts/geo_probe_input.py',
+            'scripts/lwarx_shapes.py', 'scripts/maintable.py', 'scripts/physstep.py', 'scripts/sysguest.py', 'scripts/turns.py', 'scripts/turns_jobs.py']
 
 # a file with this word in it is private: the export stops before it writes anything
 MARKER = b'PRIVATE-' + b'NEVER-EXPORT'
+
+# Private words (names, addresses, machines, quoted talk) stop the export too. The list itself is private and never exported:
+#   text <regex>            looked for in every text file, upper and lower case alike
+#   all <regex>             looked for in every file, pictures and programs included
+#   allow <file glob> <regex>   what may stand there all the same
+#   line <file> <text>      one whole line that may stand in that one file, once
+WORDS = os.path.join(REPO, 'docs', 'private_words.txt')
+
+
+def private_words(pairs):
+    """pairs: (name to print, path). Lines 'file:line: word' for every private word that is not allowed there."""
+    if not os.path.isfile(WORDS):
+        sys.exit('the list of private words is missing, nothing is exported without it')
+    text, every, allow, lines = [], [], [], []
+    for l in open(WORDS, encoding='utf-8'):
+        k, _, v = l.strip().partition(' ')
+        if k == 'text': text.append(re.compile(v, re.I))
+        elif k == 'all': every.append(re.compile(v, re.I))
+        elif k == 'allow': g, _, r = v.partition(' '); allow.append((g, re.compile(r, re.I)))
+        elif k == 'line': lines.append(tuple(v.split(' ', 1)))
+        elif k and not k.startswith('#'): sys.exit('private words: a line that is not understood')
+    if not text or not every: sys.exit('the list of private words is empty')
+    found = []
+    for name, path in pairs:
+        d = open(path, 'rb').read(); binary = b'\0' in d
+        ok = [r for g, r in allow if fnmatch.fnmatch(name, g)]
+        once = [t for g, t in lines if name in (g, PUBLIC_DIR + g)]
+        for n, l in enumerate(d.replace(b'\0', b'').decode('utf-8', 'replace').split('\n'), 1):
+            if l.rstrip('\r') in once: once.remove(l.rstrip('\r')); continue
+            for r in ok: l = r.sub('', l)
+            for r in every + ([] if binary else text):
+                m = r.search(l)
+                if m: found.append('%s:%d: %s' % (name, n, m[0][:40])); break
+    return found
+
 
 # the public face: public/X -> X
 PUBLIC_DIR = 'public/'
@@ -69,6 +114,9 @@ def route(rel):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == '--words':
+        t = sys.argv[2]; pairs = [(os.path.relpath(os.path.join(d, f), t).replace('\\', '/'), os.path.join(d, f)) for d, _, fs in os.walk(t) for f in fs if '.git' not in d.replace('\\', '/').split('/')]
+        w = private_words(sorted(pairs)); print('\n'.join(w)); print('private words: %d files, %d found' % (len(pairs), len(w))); sys.exit(1 if w or not pairs else 0)
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     out = os.path.abspath(sys.argv[1])
@@ -79,6 +127,9 @@ def main():
     marked = [f for f in files() if route(f) and MARKER in open(os.path.join(REPO, f), 'rb').read()]
     if marked:
         sys.exit('private files on the way out, nothing written: ' + ', '.join(marked))
+    words = private_words([(f, os.path.join(REPO, f)) for f in files() if route(f)])
+    if words:
+        sys.exit('private words on the way out, nothing written:\n' + '\n'.join(words))
     count = dict.fromkeys(repos, 0)
     dropped = []
     for rel in files():

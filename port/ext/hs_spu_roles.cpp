@@ -12,7 +12,7 @@
 // nothing that was keyed on them is lost.
 //
 // The bookkeeping list, with the evidence and how sure each entry is, is
-// docs/spu_roles.md. Keep the two in step. Rule (Russ): only a confirmed role
+// docs/spu_roles.md. Keep the two in step. Rule: only a confirmed role
 // becomes a label; a guess stays a guess in the doc.
 //
 // Where the names come from: the EBOOT carries the game's own module table at

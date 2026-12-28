@@ -12,7 +12,7 @@
 #define HS_ANIM_FGUARD_H
 #include "spu_context.h"
 #include "spu_helpers.h"
-#if defined(_WIN32)
+#if defined(_MSC_VER)
 extern __declspec(thread) unsigned hs_anim_fspecial;
 #else
 extern __thread unsigned hs_anim_fspecial;

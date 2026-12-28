@@ -17,8 +17,8 @@ def _vswhere():
     p = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
                      "Microsoft Visual Studio", "Installer", "vswhere.exe")
     if os.path.isfile(p):
-        r = subprocess.run([p, "-latest", "-products", "*", "-property", "installationPath"],
-                           capture_output=True, text=True)
+        r = subprocess.run([p, "-utf8", "-latest", "-products", "*", "-property", "installationPath"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         path = r.stdout.strip().splitlines()
         if path:
             return path[0]
@@ -33,7 +33,7 @@ def msvc_env():
     if not vs:
         raise RuntimeError("Visual Studio with the C++ tools was not found")
     bat = os.path.join(vs, "VC", "Auxiliary", "Build", "vcvars64.bat")
-    r = subprocess.run('cmd /s /c ""%s" -arch=x64 >nul && set"' % bat, capture_output=True, text=True, shell=False)
+    r = subprocess.run('cmd /s /c ""%s" -arch=x64 >nul && set"' % bat, capture_output=True, text=True, shell=False, encoding="oem", errors="replace")
     env = {}
     for ln in r.stdout.splitlines():
         if "=" in ln:
@@ -94,7 +94,7 @@ def find_sdl2_runtime():
             if os.path.isfile(p):
                 return p
     try:
-        out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True).stdout
+        out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         for ln in out.splitlines():
             if "libSDL2-2.0.so.0" in ln and "=>" in ln:
                 return ln.split("=>")[1].strip()
@@ -118,7 +118,7 @@ def sdl2_config(build_dir):
                            "(it comes with Steam), e.g. apt install libsdl2-2.0-0" % (inc, lib))
     d = os.path.join(build_dir, "sdl2-cfg")
     os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, "SDL2Config.cmake"), "w", newline="\n") as f:
+    with open(os.path.join(d, "SDL2Config.cmake"), "w", newline="\n", encoding="utf-8") as f:
         f.write('set(SDL2_FOUND TRUE)\nset(SDL2_INCLUDE_DIRS "%s;%s/SDL2")\nset(SDL2_LIBRARIES "%s")\n' % (inc, inc, lib))
     return d
 
@@ -185,7 +185,7 @@ def free_memory_gb():
             m = MS(); m.len = ctypes.sizeof(MS)
             ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
             return m.avail / 2 ** 30
-        with open("/proc/meminfo") as f:
+        with open("/proc/meminfo", encoding="utf-8") as f:
             for ln in f:
                 if ln.startswith("MemAvailable:"):
                     return int(ln.split()[1]) / 2 ** 20

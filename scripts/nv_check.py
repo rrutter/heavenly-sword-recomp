@@ -58,11 +58,11 @@ def transform(text):
     return res, n
 
 for p in sys.argv[1:]:
-    raw = open(p, newline='').read()
+    raw = open(p, newline='', encoding="utf-8").read()
     nl = '\r\n' if '\r\n' in raw else '\n'
     t = raw.replace('\r\n', '\n')
     if 'PPU_NV_DECL' in t:
         print(p, 'already done'); continue
     res, n = transform(t)
     print('%s: %d call sites' % (p, n))
-    open(p, 'w', newline='').write(res.replace('\n', nl))
+    open(p, 'w', newline='', encoding="utf-8").write(res.replace('\n', nl))

@@ -9,6 +9,7 @@
  * hs_spu_ctl_tick() rides on the job hooks (hs_lean_tick in hs_lean.c, hs_flags_hook). */
 #define HS_SPU_CTL_NO_MACROS
 #include "hs_spu_ctl.h"
+#include "hs_init_wait.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,7 +75,7 @@ static int ctl_selftest(void) { return 0; }
 static void ctl_init(void)
 {
     static int s_lock;
-    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) { }
+    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();   /* the holder prints: give up the CPU */
     if (g_mode < 0) {
         const char* e = getenv("HS_SPU_CTL");
         int mode = e && *e ? atoi(e) : HS_SPU_CTL_DEFAULT;

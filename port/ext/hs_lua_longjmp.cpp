@@ -21,6 +21,13 @@
 // they stand for are on hardware; their callee-saved registers come from the
 // jmp_buf, not from them.
 //
+// The host longjmp also leaves every call through a pointer that was open inside
+// the protected call (ps3_indirect_call, the SDK's ppu_loader.cpp). Each of those
+// counts itself in on entry and out on return, and the count is capped at 4,000
+// per thread: above that every pointer call of the thread is skipped. So the two
+// counts are saved at the protected call and put back when an error unwinds to
+// it; before that each recovered error left them too high for good.
+//
 // Installed by scripts/hook_lifted.py --override (scripts/lift.sh applies it
 // to every lift). HS_LUA_LONGJMP=0 runs the plain bodies (the old crash).
 #include <csetjmp>
@@ -29,9 +36,14 @@
 #include <cstdlib>
 #include <cstring>
 #include "ppu_context.h"
+#include "hs_points.h"
 
 extern "C" uint8_t* vm_base;
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
+extern "C" int* ps3_ppu_dispatch_depth_slot(void);      // pointer calls open on this thread (SDK, ppu_loader.cpp)
+extern "C" int* ps3_ppu_vcall_sp_slot(void);
+extern "C" void ps3_indirect_call(ppu_context* ctx);
+extern "C" int hs_lua_recovered(void);                  // script errors recovered so far (main.cpp, the [fps] line)
 void func_00E54774(ppu_context* ctx);   // the guest longjmp (wrapped: guest_longjmp)
 
 namespace {
@@ -45,11 +57,13 @@ constexpr unsigned kLongjmp = 0x00E54774u;
 
 struct Frame {
     std::jmp_buf host;
+    int depth, vsp;       // the thread's pointer-call counts at the protected call
     uint32_t guest_buf;   // the guest jmp_buf (16-byte aligned) the guest setjmp filled
 };
 constexpr int kMaxFrames = 256;          // nested protected calls (pcall inside pcall)
 thread_local Frame t_frames[kMaxFrames];
 thread_local int t_depth;
+int g_recovered;                         // on all threads (atomic)
 
 int enabled() {
     static int on = -1;
@@ -59,6 +73,13 @@ int enabled() {
 int log_on() {
     static int on = -1;
     if (on < 0) { const char* e = std::getenv("HS_LUA_LONGJMP_LOG"); on = e && *e == '1'; }
+    return on;
+}
+
+/* HS_LUA_LONGJMP_KEEP=1 (test only): the counts stay as the error left them, the old behaviour. */
+int keep_leak() {
+    static int on = -1;
+    if (on < 0) { const char* e = std::getenv("HS_LUA_LONGJMP_KEEP"); on = e && *e == '1'; }
     return on;
 }
 
@@ -72,6 +93,8 @@ void raw_run_protected(ppu_context* ctx, void (*body)(ppu_context*)) {
         return;
     }
     t_frames[d].guest_buf = 0;
+    t_frames[d].depth = *ps3_ppu_dispatch_depth_slot();
+    t_frames[d].vsp = *ps3_ppu_vcall_sp_slot();
     t_depth = d + 1;
     if (setjmp(t_frames[d].host) == 0) {
         body(ctx);                       // setjmp returned 0: the protected call, normal return
@@ -79,6 +102,9 @@ void raw_run_protected(ppu_context* ctx, void (*body)(ppu_context*)) {
         return;
     }
     t_depth = d;
+    int* const depth = ps3_ppu_dispatch_depth_slot(), * const vsp = ps3_ppu_vcall_sp_slot();
+    const int left = *depth;             // with the calls the error left open
+    if (!keep_leak()) { *depth = t_frames[d].depth; *vsp = t_frames[d].vsp; }
     // The guest longjmp restored r1/r2/r13-r31/LR/CR/FPRs/VRs to the guest
     // setjmp's; r3 = its nonzero value. Continue at 0x0037011C as the lifted
     // body does on that path.
@@ -94,15 +120,18 @@ void raw_run_protected(ppu_context* ctx, void (*body)(ppu_context*)) {
     ctx->gpr[0] = rd64(sp + 0x2B0);
     ctx->gpr[1] = sp + 0x2A0;
     ctx->lr = ctx->gpr[0];
-    if (log_on())
-        std::fprintf(stderr, "[lua longjmp] recovered: L=0x%08llX status %d (depth %d)\n",
-                     (unsigned long long)L, (int)(int32_t)ctx->gpr[3], d);
+    const int n = __atomic_add_fetch(&g_recovered, 1, __ATOMIC_RELAXED);
+    if (n <= 8 || (n & (n - 1)) == 0 || log_on())      // always on: the first 8, then every doubling
+        std::fprintf(stderr, "[lua longjmp] recovered: L=0x%08llX status %d (depth %d) | script error %d, pointer calls open:"
+                     " %d at the protected call, %d at the error, %d now\n",
+                     (unsigned long long)L, (int)(int32_t)ctx->gpr[3], d, n, t_frames[d].depth, left, *depth);
 }
 
 /* HS_LUA_LONGJMP_TEST=<n> (test only): the n-th protected call raises a Lua
  * runtime error (LUA_ERRRUN) the moment its setjmp returns, through the
  * game's own longjmp -- the path a script error takes. The game must carry on
- * and the log say "recovered". */
+ * and the log say "recovered". HS_LUA_LONGJMP_TEST_PTR=1: raised inside a call
+ * through a pointer, as a real script error is, so that one such call is open. */
 int test_at() {
     static int n = -1;
     if (n < 0) { const char* e = std::getenv("HS_LUA_LONGJMP_TEST"); n = e ? std::atoi(e) : 0; }
@@ -123,6 +152,8 @@ void guest_setjmp(ppu_context* ctx, void (*body)(ppu_context*)) {
         std::fprintf(stderr, "[lua longjmp] TEST: raising LUA_ERRRUN in protected call %ld\n", calls);
         ctx->gpr[3] = arg;
         ctx->gpr[4] = 1;
+        const char* e = std::getenv("HS_LUA_LONGJMP_TEST_PTR");
+        if (e && *e == '1') { ctx->ctr = kLongjmp; ps3_indirect_call(ctx); }
         func_00E54774(ctx);              // does not return
     }
 }
@@ -147,6 +178,8 @@ void guest_longjmp(ppu_context* ctx, void (*body)(ppu_context*)) {
 }
 }  // namespace
 
+extern "C" int hs_lua_recovered(void) { return __atomic_load_n(&g_recovered, __ATOMIC_RELAXED); }
+
 extern "C" void hs_vcopy_b37824(ppu_context* ctx, void (*body)(ppu_context*));   // hs_vcopy.cpp
 extern "C" void hs_hier_walk(ppu_context* ctx, void (*body)(ppu_context*));      // hs_hier.cpp
 extern "C" void hs_hier_flag(ppu_context* ctx, void (*body)(ppu_context*));
@@ -157,7 +190,11 @@ extern "C" void hs_animsplit_kick(ppu_context* ctx, void (*body)(ppu_context*));
 extern "C" void hs_animsplit_wait(ppu_context* ctx, void (*body)(ppu_context*));
 extern "C" void hs_animsplit_unlink(ppu_context* ctx, void (*body)(ppu_context*));
 
+extern "C" void hs_geo_ref_wait(ppu_context* ctx, void (*body)(ppu_context*));
+extern "C" void hs_geo_buffer_release(ppu_context* ctx, void (*body)(ppu_context*));
 extern "C" void hs_override(unsigned addr, ppu_context* ctx, void (*body)(ppu_context*)) {
+    if (addr == HS_PT(0x00B3A2D0u)) { hs_geo_ref_wait(ctx, body); return; }         // geometry read in place: the GPU's frame (hs_geo_guard.cpp)
+    if (addr == HS_PT(0x00B3C388u)) { hs_geo_buffer_release(ctx, body); return; }
     if (addr == 0x00B37824u) { hs_vcopy_b37824(ctx, body); return; }   // the vector memcpy (HS_VCOPY)
     if (addr == 0x006D1508u) { hs_hier_flag(ctx, body); return; }      // transform hierarchy walk (HS_HIER_PF)
     if (addr == 0x006CEFACu) { hs_hier_walk(ctx, body); return; }

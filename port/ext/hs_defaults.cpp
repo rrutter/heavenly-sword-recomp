@@ -25,12 +25,13 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
+#include <atomic>
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
 
 #if defined(HS_PGO_GEN)
-#include <thread>
 #include <chrono>
 extern "C" int __llvm_profile_write_file(void);
 #endif
@@ -66,7 +67,50 @@ void set_default(const char* name, const char* value) {
     if (!std::getenv(name)) setenv(name, value, 0);
 #endif
 }
+#if defined(_WIN32) || defined(__linux__)
+/* The native job code keeps its scratch buffers in per-thread variables. MinGW, the player
+ * builder's Windows compiler, ignores __declspec(thread) with a warning, and the five job threads
+ * then write over each other's buffers (found 2026-12-27: every level crashed). The build now stops
+ * on that warning (CMakeLists.txt); this asks the program itself, once at start-up: two threads
+ * each write their own number and read it back after the other has written. */
+#if defined(_MSC_VER)
+__declspec(thread) volatile int t_tls_probe;
+#else
+__thread volatile int t_tls_probe;
+#endif
+bool tls_works() {
+    std::atomic<int> wrote{0};
+    std::atomic<bool> ok{true};
+    auto side = [&](int v) {
+        t_tls_probe = v;
+        wrote.fetch_add(1);
+        while (wrote.load() < 2) std::this_thread::yield();
+        if (t_tls_probe != v) ok.store(false);
+    };
+    std::thread a(side, 1), b(side, 2);
+    a.join(); b.join();
+    return ok.load();
+}
+void tls_check() {
+    if (tls_works()) { std::fprintf(stderr, "[tls-check] ok\n"); return; }
+    std::fprintf(stderr, "[tls-check] FAILED: this build shares per-thread variables between threads (a compiler "
+                         "problem). The native job code stays off; please report this line.\n");
+    static const char* const off[] = { "HS_FMOD_NATIVE", "HS_SKIN_NATIVE", "HS_BS_NATIVE", "HS_BS_NATIVE_KERNEL",
+                                       "HS_FLAGS_NATIVE", "HS_FLAGS_NATIVE_KERNEL", "HS_FLAGS_X4", "HS_FLAGS_X4TEST",
+                                       "HS_FLAGS_WAVE", "HS_CLIP_NATIVE", "HS_ANIM_NATIVE", "HS_ANIM_KSEARCH" };
+    for (const char* n : off) {
+#ifdef _WIN32
+        _putenv_s(n, "0");
+#else
+        setenv(n, "0", 1);
+#endif
+    }
+}
+#endif
 void on_prepare(const char*) {
+#if defined(_WIN32) || defined(__linux__)
+    tls_check();
+#endif
 #if defined(HS_PGO_GEN)
     /* The instrumented build (HS_PGO=gen): the counters go to LLVM_PROFILE_FILE
      * every 10 s; run.ps1 ends the game without an exit. */
@@ -106,7 +150,7 @@ void on_prepare(const char*) {
     set_default("WWSJOB_NATIVE_LINGER_US", "200");
     /* Idle workers sleep (after a 20 us spin) until the game publishes a job,
      * instead of spinning out their linger: ~1.1 cores freed in the prologue
-     * battle at the same FPS. Piloted by Russ 2026-11-30 (prologue -> 1-3, 60
+     * battle at the same FPS. Played through 2026-11-30 (prologue -> 1-3, 60
      * FPS, shadows fine). =0 restores the spin. */
     set_default("WWSJOB_NATIVE_SLEEP", "1");
     /* Havok's SPURS tasks (~550 a second in a fight) run on reused host
@@ -164,20 +208,24 @@ void on_prepare(const char*) {
      * 13-42 dropouts per 5 s -> none but the peak (run/aud_pl0, aud_pl1).
      * AUDIO_POLL_THREAD=0 restores the 3 ms sleep. */
     set_default("AUDIO_POLL_THREAD", "FMOD mixer thread");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     /* The FMOD mixer faster, both parts as on the PS5 since flight 56 and both checked bit-exact on PC: its hottest
      * loops as native code (hs_fmod_native.cpp) and its floats on the CPU's own round-toward-zero mode (image
-     * 322471146 = fmodex_spu.elf, the same file on all four discs and the only one the PC build compiles for it,
-     * HS_SPU_RZ_IMAGES). One block of sound lasts 5.33 ms; on a slower CPU the lifted mixer needs longer and the
+     * 322471146 = fmodex_spu.elf, the same file on all four discs, compiled for it by HS_SPU_RZ_IMAGES). One block of sound lasts 5.33 ms; on a slower CPU the lifted mixer needs longer and the
      * sound crackles. Intel i7-4790, 2-2 jar fight: 8.1 ms a block and 70 dropouts per 5 s -> 3.1 ms and none.
      * HS_FMOD_NATIVE=0 and SPU_FLOAT_RZ_IMAGES=off (a word, not 0: that names image 0) restore the lifted code;
      * HS_FMOD_NATIVE=2 and SPU_FLOAT_RZ_VERIFY=1 check them in place. */
     set_default("HS_FMOD_NATIVE", "1");
-    set_default("SPU_FLOAT_RZ_IMAGES", "322471146");
+    /* Havok's two programs too (387616796 collide, 269284738 integrate), on for PS5 players since the first release:
+     * the CPU's own arithmetic in the SPU's rounding mode instead of the emulation. Proven against other float code:
+     * 9.9 billion results with the integer reference, 6.8 million calls with the SPU interpreter, 0 different. */
+    set_default("SPU_FLOAT_RZ_IMAGES", "322471146,387616796,269284738");
+#endif
+#ifdef _WIN32
     /* The threads the frame waits on (ppu main, rsx frame, the SPURS kernel
      * and workers) get a physical core each on the first L3 die, everything
-     * else goes to the other die (runtime/platform/thread_place.c). Russ's
-     * Ryzen 9950X has two dies, and the scheduler scattered the job hand-offs
+     * else goes to the other die (runtime/platform/thread_place.c). A
+     * two-die Ryzen has two such groups, and the scheduler scattered the job hand-offs
      * across them. Prologue battle, three runs each: 52.8 -> 56.1 FPS (+6%),
      * audio clean (no holes, run/pcpinaud). "auto": only where that die has a
      * core for each of them, eight; on fewer it costs speed (2-2 jar fight held
@@ -189,6 +237,8 @@ void on_prepare(const char*) {
      * the count again and again. On 2 cores / 4 threads the waiting tasks took all of it and the 2-2 jar fight fell to
      * 5-8 FPS, ten runs of ten; with this 50. Same game results. SPU_LLYIELD=0: never, =2: on any PC. */
     set_default("SPU_LLYIELD", "auto");
+#elif defined(__linux__)
+    set_default("SPU_LLYIELD", "auto");               /* as on Windows, above: on up to eight logical CPUs */
 #endif
 #if !defined(PS3RECOMP_VK_STATIC_ICD)          /* a desktop window: its name; the frame rate in it only when asked for */
     set_default("PS3_TITLE", "Heavenly Sword");
@@ -209,7 +259,7 @@ void on_prepare(const char*) {
     set_default("PS3RECOMP_RSX_ENGINE", "dispatch");
     set_default("PS3RECOMP_VK_GUEST_PROGRAMS", "1");
     set_default("VK_DRAW_BATCH", "1");
-    /* Piloted by Russ 2026-11-30 (prologue, FMVs, menus, 1-1): prologue army
+    /* Played through 2026-11-30 (prologue, FMVs, menus, 1-1): prologue army
      * battle ~19 -> ~38 FPS headless together.
      *  - converted-vertex cache: verify mode (=2) byte-exact over ~20 M hits
      *  - the FIFO walker woken by the game's put store
@@ -219,6 +269,84 @@ void on_prepare(const char*) {
     set_default("PS3RECOMP_ENG_VCACHE", "1");
     set_default("PS3RECOMP_GCM_PPU_PUT_KICK", "1");
     set_default("GCM_REF_PACE_US", "20");
+#if defined(_WIN32) || defined(__linux__)
+    /* The render thread's bookkeeping, done once per change instead of once a draw. Same picture by construction, and the
+     * PS5's settings since flights 135, 157, 159 and 199. On a 4-core i7-4790 the render thread is the limit: 2-2 jar
+     * fight 29 -> 34 FPS (30.4 -> 25.1 ms a frame, two runs each, 2026-12-24). =0 turns one off. =2 works the answer out
+     * the long way too and compares; PROG_CONTENT has no =2 (it would mean off): PS3RECOMP_ENG_PROG_MEMO=2 checks it. */
+    set_default("PS3RECOMP_ENG_PIPE_MEMO", "1");      /* pipeline lookup: what did not change since the last draw */
+    set_default("PS3RECOMP_ENG_PROG_CONTENT", "1");   /* a pixel program at a new address is recognised by its text */
+    set_default("RSX_PLAIN_RUN", "1");                /* register commands that are only stored: one call for a run */
+    set_default("RSX_UPLOAD_ROWS", "1");              /* shader constants and programs stored four words at a step */
+    set_default("VK_SAME_STATE", "1");                /* a draw with the state of the draw before skips set, pass test, binds */
+    set_default("PS3RECOMP_ENG_TEX_ONCE", "1");       /* texture units looked up once per change */
+    /* A draw copies only the rows of the 8 KB constant table its vertex shader reads. No =2 compare: it is
+     * checked by reading the compiled shaders (SPIR-V), none of which may load a row outside the list. About 1 FPS more on
+     * the i7-4790. =2 fills the rows left out with NaN. */
+    set_default("VK_CONST_ROWS", "1");
+#endif
+#endif
+#if defined(_WIN32) || defined(__linux__)
+    /* The game's store-conditionals off SPU lines as one compare-exchange, no slot lock and no scan of the other
+     * threads. PS5 players have it since 0.1.13. Exact: 84 million stores checked. =0 the old way, =2 counts. */
+    set_default("PPU_STWCX_VALUE", "1");
+    /* The main thread's memory work, on for PS5 players since the first release: the game's vector copy as a native one
+     * (58 million copies compared), and its long list walks prefetched in last frame's order (prefetches only). */
+    set_default("HS_VCOPY", "1");
+    set_default("HS_HIER_PF", "8");
+    set_default("HS_REPLAY_PF", "8");
+    /* The skinning and face jobs as native code, on for PS5 players since the first release. =2 compares a job with the
+     * translated code. */
+    set_default("HS_SKIN_NATIVE", "1");
+    set_default("HS_BS_NATIVE", "1");
+    set_default("HS_BS_NATIVE_KERNEL", "1");
+    /* The translated jobs with shorter exits, insertion masks in a register and the start-up clear in one go; on for
+     * PS5 players since the first release. LEAN=2: on, and one call in 262,144 is run both ways and compared. */
+    set_default("HS_SPU_LEAN", "2");
+    set_default("HS_SPU_LEAN_EVERY", "262144");
+    set_default("HS_SPU_CTL", "1");
+    set_default("HS_SPU_FILL", "1");
+    /* Handing a job to the workers, cheaper: the same requests, sooner; on for PS5 players since the first release.
+     * JOBWAIT_PAUSE: main's wait for a job list pauses between two looks, which leaves the other half of its core to
+     * a worker. Only timing changes. */
+    set_default("SPURS_KICK_FAST", "1");
+    set_default("SPURS_READY_FAST", "1");
+    set_default("WWSJOB_MODULE_KEEP", "1");
+    set_default("HS_JOBWAIT_PAUSE", "1");
+    /* Cloth: the solver as a native call tree, up to four flags side by side (PS5 players since the first release) and
+     * eight constraints of a banner at a time (since 0.1.13; needs AVX2, checked at start). One group in 256 is also
+     * run through the native tree, one call in 256 of that through the translated code, and compared. */
+    set_default("HS_FLAGS_NATIVE", "2");
+    set_default("HS_FLAGS_NATIVE_EVERY", "256");
+    set_default("HS_FLAGS_NATIVE_KERNEL", "1");
+    set_default("HS_FLAGS_X4", "2");
+    set_default("HS_FLAGS_X4TEST", "256");
+    set_default("HS_FLAGS_WAVE", "1");
+    /* The visibility-culling job as a native call tree with its box test by hand; on for PS5 players since the first
+     * release. =0 the translated job, =4 both, compared. */
+    set_default("HS_CLIP_NATIVE", "3");
+    /* The soldiers' animation lists as several jobs of up to six soldiers instead of one long job a list, so that all
+     * workers can take part. The game's list is put back and checked at the wait. PS5 players since 0.1.12. =0: one job. */
+    set_default("HS_ANIM_SPLIT", "6");
+    set_default("HS_ANIM_SPLIT_MAXP", "64");
+    /* The main thread runs waiting jobs itself while it waits for a job list (=2: also through the last wait of a frame;
+     * GROUP: also for the loop over the five soldier lists), and jobs behind a barrier that do not depend on it start
+     * early (BARRIER_PASS; WWSJOB_BARRIER_CHECK=1 compares). PS5 players since 0.1.12. =0: main only waits. */
+    set_default("HS_MAIN_JOBS", "2");
+    set_default("HS_MAIN_JOBS_GROUP", "1");
+    set_default("WWSJOB_BARRIER_PASS", "1");
+    /* The soldiers' animation job as a native call tree with its track sampler by hand and that one's key cache; on for
+     * PS5 players since the first release, which also leave root D7E0 to the translated code. The PS5's HS_ANIM_KSEARCH is
+     * not set here: this build has no root 0x6940, it would do nothing. =0: the translated job, =2: both, compared. */
+    set_default("HS_ANIM_NATIVE", "1");
+    set_default("HS_ANIM_NATIVE_KERNEL", "1");
+    set_default("HS_ANIM_KEYCACHE", "1");
+    set_default("HS_ANIM_NATIVE_SKIP", "D7E0");
+    /* The 60 FPS cap reached instead of 55 to 57: one present a flip, and the next frame's time counted from when the
+     * last was due. Prologue battle on a 9950X, by flips: 54.6 -> 59.1 to 59.3 (2026-12-25). Both or neither. On the PS5
+     * in every lab flight since 232. */
+    set_default("HS_PRESENT_ONCE", "1");
+    set_default("PS3RECOMP_GCM_FLIP_CARRY", "1");
 #endif
 }
 const int g_registered = [] {

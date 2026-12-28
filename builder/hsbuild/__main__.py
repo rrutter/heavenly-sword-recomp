@@ -11,7 +11,7 @@ import argparse, hashlib, json, os, sys, time
 
 from . import scan as scanmod
 from .decrypt import make_elf, open_encrypted_iso
-from .pipeline import Lifter, make_mirror, map_name, source_tree, version_data
+from .pipeline import Lifter, make_mirror, map_name, native_data, source_tree, version_data
 from .source import open_source
 from .steps import Log, Steps, fingerprint
 
@@ -49,6 +49,11 @@ def cmd_build(a):
     log = Log(os.path.join(work, "build.log"))
     from . import __version__
     log.info("Heavenly Sword Builder %s, target %s" % (__version__, a.target))
+    if a.target != "ps5":                # before any work; a PS5 program can be built on an older PC
+        from . import cpu
+        if cpu.has_fma3() is False:
+            log.info("STOP: this processor lacks FMA3, so the game cannot run on this PC. " + cpu.NEEDS)
+            return 1
     steps = Steps(work, log)
     v = scanmod.scan(a.source)
     log.info(str(v))
@@ -71,7 +76,7 @@ def cmd_build(a):
 
     def git_rev(d):          # no git on a player's PC: the builder's own version stands in
         try:
-            return subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            return subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
         except OSError:
             return ""
     rev = git_rev(REPO) or __version__
@@ -81,7 +86,18 @@ def cmd_build(a):
             map_fp = hashlib.sha256(f.read()).hexdigest()
         rev = fingerprint(rev, map_fp)   # every later step follows the mirror
         steps.run("mirror", fingerprint(map_fp, rev, srev), lambda: make_mirror(lifter, vd, copy["version_data"]))
-    steps.run("lift_ppu", fingerprint(vd["ppu"], rev, srev), lambda: lifter.ppu(vd))
+    # native main is for the PS5 (the PC programs run the lifted code as before): its lift holds the plain one too, so a PC build after it uses that
+    nd = native_data(copy["version_data"])
+    edition = copy["id"]
+    fp_plain, fp_nat = fingerprint(vd["ppu"], rev, srev), fingerprint(vd["ppu"], rev, srev, nd)
+    if a.target == "ps5" and nd:
+        steps.run("lift_ppu", fp_nat, lambda: lifter.ppu(vd, nd, edition))
+        if not lifter.native_ok():
+            steps.clear("lift_ppu")          # left out: a later build tries again
+    elif not steps.done("lift_ppu", fp_nat):
+        steps.run("lift_ppu", fp_plain, lambda: lifter.ppu(vd, None, edition))
+    else:
+        log.info("lift_ppu: already done")
     steps.run("lift_spu", fingerprint(vd["spu"], rev, srev), lambda: lifter.spu(vd))
 
     if a.target == "ps5":
@@ -117,7 +133,7 @@ def build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev):
     kit = ps5.kit_dir()
     kfp = [os.path.getsize(os.path.join(kit, f)) for f in ("radv/lib/libvulkan_radeon.ps5.a", "glslang/lib/libglslang.a",
                                                           "bin/ps5-native-tool" + ps5.EXE)]
-    port_fp = fingerprint(vd["ps5"], rev, srev, kfp, ps5.PLATFORM)
+    port_fp = fingerprint(vd["ps5"], rev, srev, kfp, ps5.PLATFORM, lifter.native_ok(), native_data(copy["version_data"]))
     steps.run("ps5_port", port_fp, lambda: ps5.build_port(lifter, vd, ps5dir, a.jobs))
     steps.run("ps5_title", fingerprint(port_fp, "title"), lambda: ps5.build_title(lifter, vd, ps5dir, a.jobs))
     result = {}
@@ -136,6 +152,11 @@ def build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev):
 
 
 def main():
+    # A name the PC's code page cannot write (a Japanese folder on a Western Windows) must not stop the builder, and its
+    # window reads UTF-8. Only what the builder writes: what it reads from other programs keeps the PC's code page.
+    for f in (sys.stdout, sys.stderr):
+        if f is not None and hasattr(f, "reconfigure"):
+            f.reconfigure(errors="backslashreplace", **({} if f.isatty() else {"encoding": "utf-8"}))
     if len(sys.argv) > 1 and sys.argv[1] == "gui":
         from .gui import main as gui_main
         return gui_main(sys.argv[2:])

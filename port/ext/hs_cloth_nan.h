@@ -17,7 +17,8 @@ static struct { uint32_t block; unsigned long long n; } g_cn_cloth[32]; static i
 static volatile int g_cn_lock;
 static unsigned long long g_cn_calls, g_cn_jobs, g_cn_badjobs, g_cn_kind[4], g_cn_zero;
 static int cn_on(void) { static int v = -1; if (v < 0) { const char* e = getenv("HS_FLAGS_NANLOG"); v = e && *e == '1'; if (v) fprintf(stderr, "[cloth-nan] every solver call is looked at\n"); } return v; }
-static void cn_take(void) { while (__atomic_exchange_n(&g_cn_lock, 1, __ATOMIC_ACQUIRE)) _mm_pause(); }
+#include "hs_init_wait.h"
+static void cn_take(void) { while (__atomic_exchange_n(&g_cn_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();   /* the holder prints */ }
 static void cn_give(void) { __atomic_store_n(&g_cn_lock, 0, __ATOMIC_RELEASE); }
 static int cn_scan(const uint8_t* ls, uint32_t a, uint32_t n)           /* first bad point, or -1 */
 {

@@ -17,12 +17,12 @@
 #                  -- no Start at 60 s here: 2-2 has no cutscene and it pauses
 param([string]$Name = "run", [int]$Seconds = 90, [int]$Every = 30, [hashtable]$Env = @{}, [switch]$Merged, [switch]$KeepSave,
       [string]$Save = "fresh-english", [string]$Build = "build", [int64]$Affinity = 0, [string]$Mimic = "", [string]$MimicSync = "")
-# -Mimic <name>: replay a session Russ played on the PC (run\mimic\<name>*, recorded
-# by play.ps1): his inputs, frame by frame, from the save that session started from.
+# -Mimic <name>: replay a session played on the PC (run\mimic\<name>*, recorded
+# by play.ps1): the player's inputs, frame by frame, from the save that session started from.
 # No PAD_SCRIPT with it. scripts\mimic.ps1 lists the recordings.
 # -MimicSync <rec flip>@<sec>: menus by PAD_SCRIPT (kept), the recording from
 # <rec flip> on at <sec> (PAD_REPLAY_SYNC): a replay from boot goes out of step
-# on the title screen, so sync at the cutscene skip into the level, e.g. Russ's
+# on the title screen, so sync at the cutscene skip into the level, e.g. the
 # 1-1 fight: -Mimic 20261203-222044 -MimicSync 1140@59 with the chapter-1-1
 # PAD_SCRIPT minus its Start at 60 s ('18:0x4000,24:0x0008,30:0x4000,52:0x4000').
 $root = Split-Path $PSScriptRoot -Parent
@@ -74,7 +74,7 @@ for ($t = $Every; $t -le $Seconds; $t += $Every) {
   & "$PSScriptRoot\shot.ps1" ("$root\run\$Name-{0:D3}.png" -f $t)
 }
 if (-not $p.HasExited) {
-  # Only our own game: never one Russ is piloting (play.ps1). With -Merged $p is
+  # Only our own game: never one a person is playing (play.ps1). With -Merged $p is
   # the cmd.exe wrapper, so stop the game whose PARENT is that wrapper first
   # (stopping only cmd.exe left the game running headless -- six piled up once).
   Get-CimInstance Win32_Process -Filter "Name='MyGameRecomp.exe' AND ParentProcessId=$($p.Id)" -ErrorAction SilentlyContinue |

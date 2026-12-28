@@ -243,7 +243,7 @@ def memo_loop(code, root, a, k):
     pre = [jump.sub(slot, ln) for ln in pre]
     post = [jump.sub(slot, ln) for ln in post]
     n = max(sites[0], 1)
-    decl = ["#ifndef NT_MEMO_TLS", "#if defined(_WIN32)", "#  define NT_MEMO_TLS __declspec(thread)", "#else", "#  define NT_MEMO_TLS __thread", "#endif", "#endif"]
+    decl = ["#ifndef NT_MEMO_TLS", "#if defined(_MSC_VER)", "#  define NT_MEMO_TLS __declspec(thread)", "#else", "#  define NT_MEMO_TLS __thread", "#endif", "#endif"]
     decl += ["static NT_MEMO_TLS u128 %s_k[%d][%d], %s_o[%d][%d];" % (v, n, len(ins), v, n, len(outs)),
              "static NT_MEMO_TLS int %s_ok[%d], %s_s;" % (v, n, v)]
     print("root 0x%X: loop 0x%X remembered (%d statements; reads %s; writes %s; %d jump site(s) into it)"
@@ -442,7 +442,7 @@ def add_counters(code, root, dump_at, blocks_path):
         for i, (lab, ops) in enumerate(blocks):
             f.write("%d %s %d %s\n" % (i, lab, len(ops), " ".join(ops)))
     n = len(blocks)
-    pre = ["#if defined(_WIN32)", "#  define NT_TLS __declspec(thread)", "#else", "#  define NT_TLS __thread", "#endif",
+    pre = ["#if defined(_MSC_VER)", "#  define NT_TLS __declspec(thread)", "#else", "#  define NT_TLS __thread", "#endif",
            "static NT_TLS unsigned long long nt_cnt[%d];" % n,
            "static void nt_dump(void) { for (int i = 0; i < %d; i++) if (nt_cnt[i]) fprintf(stderr, \"[nt-cnt] %%d %%llu\\n\", i, nt_cnt[i]); }" % n,
            "#define NT_CNT(i) do { if (++nt_cnt[i] == %dull && (i) == 0) nt_dump(); } while (0)" % dump_at, ""]

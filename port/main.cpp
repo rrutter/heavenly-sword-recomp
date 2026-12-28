@@ -30,6 +30,7 @@
 
 /* The lifter's generated header, which declares ppu_context and the function
  * table. It comes first: everything below is written against that struct. */
+#include "../runtime/platform/freeze_watch.h"
 #include "ps3emu/thread_name.h"
 #include "ppu_recomp.h"
 
@@ -207,11 +208,136 @@ extern "C" unsigned ppu_boot_frames_presented(void)
     return (unsigned)g_frames_presented;
 }
 
+extern "C" int wwsjob_army_order(long long out[7]);   /* wwsjob_native.c, HS_ARMY_ORDER */
+extern "C" int hs_lua_recovered(void);                 /* hs_lua_longjmp.cpp */
+extern "C" void ps3_sample_trigger(void);              /* thread_place.c: a window of the POSIX sampler starts */
+extern "C" void hs_memserv_counts(long* lost, long* rescues);   /* hs_memserv_fix.c */
 extern "C" volatile unsigned long long g_rsx_walker_busy_qpc;
-extern "C" volatile unsigned long long g_rsx_spirv_translations, g_rsx_pipelines_created;   /* cellGcmSys.c */
-static void present_guest_frame(void)
+extern "C" { extern volatile unsigned long long g_main_usleep_us[2]; extern volatile unsigned g_main_usleep_n[2]; }   /* sys_timer.c: how long main slept */
+extern "C" volatile unsigned long long g_rsx_spirv_translations, g_rsx_pipelines_created, g_rsx_pipelines_ns;   /* cellGcmSys.c */
+extern "C" volatile unsigned g_hs_main_passes;          /* hs_replay.cpp: the game's update, once a pass of its main loop (0x4F0C68) */
+/* What is a frame? A flip the game asked for (one a pass of its main loop, and what the logger on the real PS3 counts).
+ * Until 2026-12-25 the [fps] line and the on-screen counter counted presents, and frame_clock can present one flip
+ * twice: its last branch presents on the flip count and leaves the pending mark set, so the next round presents the
+ * same finished picture again. The line read 2 to 9% high on the PS5.
+ * HS_FRAME_COUNT=1: also on every [fps] line: passes of the main loop, presents, and presents with no new flip since
+ * the one before ("again"), by the place in frame_clock that made them; first = the same for new flips. The totals
+ * since the start are on every line, so the log's last one is the close-out.
+ * It also has the time inside the presents (first and again apart; a present waits for the GPU and, when no display
+ * image is free, for a refresh) and the time from a flip's first present to the next flip's, for flips with and
+ * without a second present.
+ * HS_PRESENT_ONCE=1 (off by default, not flown): that last branch takes the pending mark with it.
+ * HS_PRESENT_ONCE_AB=<s>: on and off in turns of <s> seconds, a line a turn. PS3RECOMP_GCM_FLIP_CARRY=1 (the cap
+ * counted from when a flip was due) then takes the same turns: the two only help together.
+ * HS_PRESENT_PAIR=<n> (Vulkan, fix off): <n> times, reads back a flip's first and second present and compares them
+ * byte by byte (files hs-pair-a.ppm / -b.ppm in the working folder, overwritten). A check: slow. */
+static struct { unsigned last_flip, again[3], first[3], shown;
+                long long t_first, in[2], in_max[2], gap[2]; unsigned gaps[2], n[2], cur_again; } s_fc;
+extern "C" volatile int g_gcm_flip_carry_off;   /* cellGcmSys.c */
+static int present_once(void)
 {
-    rsx_backend_present();
+    static int s_on = -1, s_ab, s_state; static long long s_next; static unsigned s_fl, s_pr, s_ag; static unsigned long long s_busy;
+    if (s_on < 0) {
+        const char* e = getenv("HS_PRESENT_ONCE"); s_on = s_state = e && *e == '1';
+        e = getenv("HS_PRESENT_ONCE_AB"); s_ab = s_on && e ? atoi(e) : 0;
+        if (s_on) fprintf(stderr, "[present-once] a flip is presented once%s\n", s_ab > 0 ? ", in turns with twice" : "");
+    }
+    if (s_ab <= 0) return s_on;
+    LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
+    if (t.QuadPart >= s_next) {
+        const unsigned fl = cellGcm_flip_request_count(), ag = s_fc.again[0] + s_fc.again[1] + s_fc.again[2], pr = ag + s_fc.first[0] + s_fc.first[1] + s_fc.first[2];
+        if (s_next) {
+            const double dt = (double)(t.QuadPart - s_next) / (double)f.QuadPart + s_ab, n = fl > s_fl ? (double)(fl - s_fl) : 1.0;
+            fprintf(stderr, "[present-once] turn %s: %u frames in %.3f s = %.2f FPS, %u presents, %u again, render thread %.3f ms a frame\n", s_state ? "on" : "off",
+                    fl - s_fl, dt, (double)(fl - s_fl) / dt, pr - s_pr, ag - s_ag, (double)(g_rsx_walker_busy_qpc - s_busy) * 1000.0 / (double)f.QuadPart / n);
+            s_state = !s_state; g_gcm_flip_carry_off = !s_state;
+        }
+        s_next = t.QuadPart + s_ab * f.QuadPart; s_fl = fl; s_pr = pr; s_ag = ag; s_busy = g_rsx_walker_busy_qpc;
+    }
+    return s_state;
+}
+#ifdef PS3RECOMP_RSX_VULKAN
+extern "C" void rsx_vulkan_backend_request_shot(const char* path);
+#endif
+static void present_pair(int after, int again)
+{
+#ifdef PS3RECOMP_RSX_VULKAN
+    static int s_left = -1, s_have, s_same, s_diff;
+    if (s_left < 0) { const char* e = getenv("HS_PRESENT_PAIR"); s_left = e ? atoi(e) : 0; }
+    if (s_left <= 0) return;
+    if (!after) { if (!again || s_have) rsx_vulkan_backend_request_shot(again ? "hs-pair-b.ppm" : "hs-pair-a.ppm"); return; }
+    if (!again) { s_have = 1; return; }
+    if (!s_have) return;
+    s_have = 0; s_left--;
+    long n[2] = { 0, 0 }; unsigned char* b[2] = { NULL, NULL };
+    for (int i = 0; i < 2; i++) if (FILE* f = fopen(i ? "hs-pair-b.ppm" : "hs-pair-a.ppm", "rb")) {
+        fseek(f, 0, SEEK_END); n[i] = ftell(f); rewind(f); b[i] = (unsigned char*)malloc((size_t)n[i] + 1);
+        if (!b[i] || fread(b[i], 1, (size_t)n[i], f) != (size_t)n[i]) n[i] = 0;
+        fclose(f); }
+    const int same = n[0] > 1000 && n[0] == n[1] && !memcmp(b[0], b[1], (size_t)n[0]);
+    unsigned h = 2166136261u; for (long i = 0; i < n[0]; i++) h = (h ^ b[0][i]) * 16777619u;   /* so that a black or frozen picture shows */
+    if (same) s_same++; else s_diff++;
+    fprintf(stderr, "[present-pair] flip %u: %s (%ld bytes, hash %08X); same %d, different %d\n", s_fc.last_flip, same ? "same" : "DIFFERENT", n[0], h, s_same, s_diff);
+    free(b[0]); free(b[1]);
+#else
+    (void)after; (void)again;
+#endif
+}
+extern "C" { volatile unsigned long g_present_site[3], g_present_repeat; }
+/* HS_HOLD30_AB=<s> (test builds, off by default): every other turn of <s> seconds, starting without, the display shows each picture for at
+ * least two refreshes of 60 Hz, so a rate a little above 30 looks even instead of mixing one and two. HS_HOLD30=1: always. The game itself
+ * does not change. PS5 only: the call is the graphics library's own (VideoOut's flip rate). An H stands behind the label while it is on.
+ * Called once a second, by the thread that presents. */
+extern "C" { volatile int g_hs_hold30 = 0; }
+#ifdef __PROSPERO__
+extern "C" int wsi_videoout_set_flip_rate(int rate);
+#endif
+#ifdef PS3RECOMP_RSX_VULKAN
+extern "C" volatile int g_rsx_overlay_mark;
+#endif
+static void hold30_second()
+{
+    static int s_ab = -1, s_all, s_sec;
+    if (s_ab < 0) { const char* e = getenv("HS_HOLD30_AB"); s_ab = e ? atoi(e) : 0; if (s_ab < 0) s_ab = 0; e = getenv("HS_HOLD30"); s_all = e && *e == '1'; }
+    if (!s_ab && !s_all) return;
+    const int want = s_all ? 1 : (s_sec / s_ab) & 1; s_sec++;
+    if (want == g_hs_hold30 && s_sec > 1) return;
+    g_hs_hold30 = want;
+#ifdef PS3RECOMP_RSX_VULKAN
+    g_rsx_overlay_mark = want;
+#endif
+#ifdef __PROSPERO__
+    fprintf(stderr, "[hold30] %s, answer %d\n", want ? "on" : "off", wsi_videoout_set_flip_rate(want));
+#else
+    fprintf(stderr, "[hold30] %s (this machine has no such call: only the mark changes)\n", want ? "on" : "off");
+#endif
+}
+static void present_guest_frame(int where)   /* 0 the tick's pending flip, 1 the loop's pending flip, 2 the loop's flip count */
+{
+    { const unsigned fc = cellGcm_flip_request_count();
+      const int again = s_fc.shown && fc == s_fc.last_flip;
+      g_present_site[where] = g_present_site[where] + 1; if (again) g_present_repeat = g_present_repeat + 1;   /* HS_FRAME_COUNTS (hs_geo_guard.cpp) */
+      LARGE_INTEGER a, b; QueryPerformanceCounter(&a);
+      if (again) { s_fc.again[where]++; s_fc.cur_again = 1; }
+      else {
+          s_fc.first[where]++;
+          if (s_fc.shown && fc == s_fc.last_flip + 1u) { s_fc.gap[s_fc.cur_again] += a.QuadPart - s_fc.t_first; s_fc.gaps[s_fc.cur_again]++; }
+          s_fc.t_first = a.QuadPart; s_fc.cur_again = 0;
+      }
+      s_fc.last_flip = fc; s_fc.shown = 1;
+      /* HS_PACE_LOG=1 (hs_replay.cpp has the game's side): the time from picture to picture as they are handed to the display, once a second */
+      { static int s_on = -1, len[128], n; static long long last, t0; if (s_on < 0) { const char* e = getenv("HS_PACE_LOG"); s_on = e && *e == '1'; }
+        if (s_on) { LARGE_INTEGER q; QueryPerformanceFrequency(&q);
+            if (last && n < 128) len[n++] = (int)((a.QuadPart - last) * 10000 / q.QuadPart);
+            if (!t0) t0 = a.QuadPart;
+            last = a.QuadPart;
+            if (a.QuadPart - t0 >= q.QuadPart && n) { char l[900]; int k = 0; for (int i = 0; i < n && k < 880; i++) k += snprintf(l + k, sizeof l - (size_t)k, " %d", len[i]);
+                fprintf(stderr, "[pace-out] %d pictures in %.1f ms | from one to the next, tenths of a ms:%s\n", n, (double)(a.QuadPart - t0) * 1e3 / (double)q.QuadPart, l); t0 = a.QuadPart; n = 0; } } }
+      present_pair(0, again);
+      rsx_backend_present();
+      QueryPerformanceCounter(&b); b.QuadPart -= a.QuadPart;
+      s_fc.in[again] += b.QuadPart; s_fc.n[again]++; if (b.QuadPart > s_fc.in_max[again]) s_fc.in_max[again] = b.QuadPart;
+      present_pair(1, again); }
     /* PORT_PRESENT_SLEEP_MS=<n>: a measurement aid -- hold the render thread
      * n ms after each present, so the game runs at a low frame rate on a fast
      * machine (does its per-frame work grow when frames are slow?). */
@@ -226,25 +352,74 @@ static void present_guest_frame(void)
     {
         static LARGE_INTEGER f, t0; static LONG n0;
         LARGE_INTEGER t; QueryPerformanceCounter(&t);
-        if (!f.QuadPart) { QueryPerformanceFrequency(&f); t0 = t; n0 = g_frames_presented; }
+        if (!f.QuadPart) { QueryPerformanceFrequency(&f); t0 = t; n0 = g_frames_presented; }   /* the first line's flips include those before it */
         const double dt = (double)(t.QuadPart - t0.QuadPart) / (double)f.QuadPart;
         if (dt >= 1.0) {
             const LONG n = g_frames_presented;
+            static unsigned f0;
+            const unsigned f1 = cellGcm_flip_request_count();
             /* and the render thread's busy time per frame: the FIFO walker,
              * decode + draw (cellGcmSys g_rsx_walker_busy_qpc) */
             static unsigned long long busy0;
             const unsigned long long busy = g_rsx_walker_busy_qpc;
-            const double frames = (double)(n - n0);
+            const double frames = (double)(f1 - f0);   /* the game's flips, not our presents (above) */
             const double busy_ms = (double)(busy - busy0) * 1000.0 / (double)f.QuadPart;
             /* + the second's first-time shader work, when there was any */
-            static unsigned long long sp0, pl0;
+            static unsigned long long sp0, pl0, pn0;
             const unsigned long long sp = g_rsx_spirv_translations, pl = g_rsx_pipelines_created;
             char extra[96] = "";
             if (sp != sp0 || pl != pl0)
-                snprintf(extra, sizeof extra, " | new shaders %llu, pipelines %llu", sp - sp0, pl - pl0);
-            sp0 = sp; pl0 = pl;
-            fprintf(stderr, "[fps] %.1f rsx %.1f ms/frame (%.0f%% busy)%s\n", frames / dt,
-                    frames > 0 ? busy_ms / frames : 0.0, busy_ms / (dt * 10.0), extra);
+                snprintf(extra, sizeof extra, " | new shaders %llu, pipelines %llu in %.1f ms", sp - sp0, pl - pl0, (double)(g_rsx_pipelines_ns - pn0) / 1e6);
+            sp0 = sp; pl0 = pl; pn0 = g_rsx_pipelines_ns;
+            /* HS_FLIGHT=<n>: the test flight's number and the seconds since the first line, on every line (the PS5 ends a
+             * closed game at once, so the log's last [fps] line is its close-out) */
+            static int s_flight = -1; static LARGE_INTEGER s_f0;
+            if (s_flight < 0) { const char* e = getenv("HS_FLIGHT"); s_flight = e ? atoi(e) : 0; s_f0 = t; }
+            char flight[48] = "";
+            if (s_flight > 0) snprintf(flight, sizeof flight, " | flight %d second %d", s_flight, (int)((t.QuadPart - s_f0.QuadPart) / f.QuadPart));
+            /* script errors the game recovered from since the start (hs_lua_longjmp.cpp), once there is one */
+            char lua[40] = ""; if (hs_lua_recovered()) snprintf(lua, sizeof lua, " | script errors %d", hs_lua_recovered());
+            /* the physics tasks' memory requests that were lost and asked again, and 1 ms rescues, in this second and so far (their own log lines stop at 20) */
+            char lost[80] = ""; { static long l0, r0; long l1, r1; hs_memserv_counts(&l1, &r1); if (l1 != l0 || r1 != r0) snprintf(lost, sizeof lost, " | requests lost %ld (so far %ld), rescues %ld (%ld)", l1 - l0, l1, r1 - r0, r1); l0 = l1; r0 = r1; }
+            char count[960] = "";
+            { static int s_on = -1; if (s_on < 0) { const char* e = getenv("HS_FRAME_COUNT"); s_on = e && *e == '1'; }
+              if (s_on) {
+                  static unsigned p0, a0; static int pt0 = -1;
+                  const unsigned p1 = g_hs_main_passes, a1 = s_fc.again[0] + s_fc.again[1] + s_fc.again[2];
+                  if (pt0 >= 0) snprintf(count, sizeof count, " | game frames %.1f presents %.1f again %u | so far: game frames %u, flips %u, presents %ld, again %u (tick %u, loop %u, count %u), first %u/%u/%u",
+                           (p1 - p0) / dt, (double)(n - n0) / dt, a1 - a0, p1, f1, (long)n, a1, s_fc.again[0], s_fc.again[1], s_fc.again[2], s_fc.first[0], s_fc.first[1], s_fc.first[2]);
+                  pt0 = 0; p0 = p1; a0 = a1;
+                  const double ms = 1000.0 / (double)f.QuadPart;   /* sums and counts of this second: they add up over any window */
+                  const size_t u = strlen(count);
+                  snprintf(count + u, sizeof count - u, " | in presents: first %.2f ms in %u, again %.2f ms in %u, longest %.2f and %.2f | to the next flip: after one present %.1f ms in %u, after two %.1f ms in %u",
+                           s_fc.in[0] * ms, s_fc.n[0], s_fc.in[1] * ms, s_fc.n[1], s_fc.in_max[0] * ms, s_fc.in_max[1] * ms, s_fc.gap[0] * ms, s_fc.gaps[0], s_fc.gap[1] * ms, s_fc.gaps[1]);
+                  /* the two walls, ms a flip: main's sleep in the render fence (guest 0x00B3A2D0, 30 us a turn), its other sleeps, and what the render
+                   * thread had free (neither reading and drawing nor presenting) */
+                  { static unsigned long long m0[2]; static unsigned c0; const unsigned long long m1[2] = { g_main_usleep_us[0], g_main_usleep_us[1] }; const unsigned c1 = g_main_usleep_n[1];
+                    const size_t w = strlen(count);
+                    if (frames > 0) snprintf(count + w, sizeof count - w, " | a flip: main sleeps for render %.2f ms (%.1f turns), other sleeps %.2f; render idle %.2f ms, busy %.2f",
+                           (double)(m1[1] - m0[1]) / 1e3 / frames, (double)(c1 - c0) / frames, (double)((m1[0] - m0[0]) - (m1[1] - m0[1])) / 1e3 / frames,
+                           (dt * 1e3 - busy_ms - (double)(s_fc.in[0] + s_fc.in[1]) * ms) / frames, busy_ms / frames);
+                    m0[0] = m1[0]; m0[1] = m1[1]; c0 = c1; }
+                  for (int i = 0; i < 2; i++) { s_fc.in[i] = s_fc.in_max[i] = s_fc.gap[i] = 0; s_fc.n[i] = s_fc.gaps[i] = 0; } } }
+            fprintf(stderr, "[fps] %.1f rsx %.1f ms/frame (%.0f%% busy)%s%s%s%s%s\n", frames / dt,
+                    frames > 0 ? busy_ms / frames : 0.0, busy_ms / (dt * 10.0), extra, lua, lost, count, flight);
+            /* HS_ARMY_ORDER=1: frames in which a soldiers' job began before the last battalion job had ended. The totals are on
+             * every line, so the log's last one is the close-out. Nothing in seconds without the army. */
+            {   static long long a0[7]; long long a[7];
+                if (wwsjob_army_order(a) && a[0] != a0[0]) {
+                    /* HS_SAMPLE_ARMY=<s1>,<s2>,... (lab, needs HS_ARMY_ORDER=1): a window of the sampler starts by itself in the s-th second in which
+                     * the army was on screen, so a profile flight needs no stick press (PS3_SAMPLE=trigger,<secs> and PS3_SAMPLE_WINDOWS) */
+                    { static const char* s_at = getenv("HS_SAMPLE_ARMY"); static int s_army; s_army++;
+                      if (s_at && *s_at && s_army >= atoi(s_at)) { fprintf(stderr, "[prof] army second %d: a window starts by itself (HS_SAMPLE_ARMY)\n", s_army); ps3_sample_trigger();
+                          s_at = strchr(s_at, ','); if (s_at) s_at++; } }
+                    char gap[64] = ""; if (a[6] >= 0) snprintf(gap, sizeof gap, " | smallest gap %lld us", a[6]);
+                    char held[48] = ""; if (a[5]) snprintf(held, sizeof held, " | held by the test: %lld", a[5]);
+                    fprintf(stderr, "[army-order] too early in %lld of %lld frames (%lld soldiers' jobs, %lld battalions late)%s | so far %lld of %lld (%lld, %lld), up to %lld battalions%s\n",
+                            a[1] - a0[1], a[0] - a0[0], a[2] - a0[2], a[3] - a0[3], gap, a[1], a[0], a[2], a[3], a[4], held);
+                    memcpy(a0, a, sizeof a0);
+                }
+            }
             /* HS_SHOW_FPS=1 (or true / on / yes; hs-env.txt on the PS5 and in
              * play\ on the PC): the same number on the screen, rounded, in the
              * top-left corner, for videos -- the [fps] line's own count, so
@@ -257,9 +432,10 @@ static void present_guest_frame(void)
                                ((*e == 'o' || *e == 'O') && (e[1] == 'n' || e[1] == 'N')));
                 if (s_show) fprintf(stderr, "[fps] on-screen counter on (HS_SHOW_FPS)\n");
             }
+            hold30_second();
             if (s_show) rsx_backend_overlay_fps((int)(frames / dt + 0.5));
             busy0 = busy;
-            t0 = t; n0 = n;
+            t0 = t; n0 = n; f0 = f1;
         }
     }
 }
@@ -301,7 +477,7 @@ static DWORD WINAPI frame_clock(LPVOID)
              * after the drain races the guest's next-frame writes and shows a
              * mixed one. */
             if (rsx_ok && cellGcm_take_flip_pending()) {
-                present_guest_frame();
+                present_guest_frame(0);
                 last_flip = cellGcm_flip_request_count();
             }
             /* Drain the FIFO every tick. This is what writes the RSX sync-fence
@@ -320,7 +496,7 @@ static DWORD WINAPI frame_clock(LPVOID)
          * The real RSX writes them in microseconds. */
         if (rsx_ok) {
             if (cellGcm_take_flip_pending()) {
-                present_guest_frame();
+                present_guest_frame(1);
                 last_flip = cellGcm_flip_request_count();
             }
             cellGcm_rsx_process_fifo();
@@ -337,8 +513,9 @@ static DWORD WINAPI frame_clock(LPVOID)
              * present freely, so the window is not blank during boot. */
             unsigned fc = cellGcm_flip_request_count();
             if (fc != last_flip) {
-                present_guest_frame();
+                present_guest_frame(2);
                 last_flip = fc;
+                if (present_once()) cellGcm_take_flip_pending();   /* the mark of the flip just shown; a flip asked for meanwhile still moves the count */
             } else if (fc == 0) {
                 rsx_backend_present();
             }
@@ -393,6 +570,9 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  * shim (SIGSEGV/SIGBUS -> the handlers, win32_compat.c): a first touch of a
  * reserved page makes its 64 KB read/write and the access re-runs. Used where
  * a writable 4 GB mapping cannot be had up front (a PS5 title's budget). */
+#if defined(__PROSPERO__)
+extern uint32_t g_vm_premap_gfx_lo, g_vm_premap_gfx_hi;     /* runtime/memory/vm.h (weak) */
+#endif
 static LONG WINAPI vm_commit_veh_posix(EXCEPTION_POINTERS* ep)
 {
     if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
@@ -400,6 +580,15 @@ static LONG WINAPI vm_commit_veh_posix(EXCEPTION_POINTERS* ep)
         uintptr_t base  = (uintptr_t)vm_base;
         if (vm_base && fault >= base && fault < base + VM_SIZE) {
             void* page = (void*)(fault & ~(uintptr_t)0xFFFF);
+#if defined(__PROSPERO__)
+            /* The one piece the GPU reads as well is backed already: a commit would map a new, empty 64 KB over it. */
+            const uint32_t ea = (uint32_t)(fault - base);
+            if (fault - base < 0x100000000ull && ea >= g_vm_premap_gfx_lo && ea < g_vm_premap_gfx_hi) {
+                static volatile int s_n;
+                if (__sync_fetch_and_add(&s_n, 1) < 8) fprintf(stderr, "[geo-rights] a FAULT inside the GPU's range at %08X (fault handler, number %d): rights given again\n", ea, s_n), fflush(stderr);
+                return s_n < 1000 && sceKernelMprotect(page, 0x10000, 0x33) == 0 ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+            }
+#endif
             if (guest_arena_commit(page, 0x10000) == 0)
                 return EXCEPTION_CONTINUE_EXECUTION;
         }
@@ -408,8 +597,72 @@ static LONG WINAPI vm_commit_veh_posix(EXCEPTION_POINTERS* ep)
 }
 #endif
 
+/* HS_GEO: geometry read in place, one switch (off if unset or 0).
+ *   1                      the game's vertices are read where they lie, all the time
+ *   <seconds>:<letters>    in turns, a letter a turn, over and over: c today's way, n in place, k today's way while a part
+ *                          of the draws is also read in place and compared bit by bit. While native main takes turns
+ *                          (HS_PN_AB) one letter is one of its turns: HS_PN_AB=5 with HS_GEO=5:kkccnn gives each kind
+ *                          with and without native main.
+ * What it sets, unless set already: PS3RECOMP_ENG_GEO_INPLACE, _RAW, _CHECK, _CHECK_EVERY and RSX_GEO_TURNS
+ * (rsx_draw_engine.c). The freeing guard (hs_geo_guard.cpp) goes on with it. Before the arena is made. */
+extern "C" { void ps3_gpu_range_set(uint32_t lo, uint32_t hi, int fix); void ps3_gpu_range_test(void); unsigned ps3_gpu_range_check(const char* when); }   /* spu_vm_pagemap.c */
+/* HS_GEO_RIGHTS_FIX=0 (a test): SPU transfers change the range's pages as in flights 243 and 244. */
+static void geo_range(uint32_t lo, uint32_t bytes) { const char* f = getenv("HS_GEO_RIGHTS_FIX"); ps3_gpu_range_set(lo, lo + bytes, !(f && *f == '0')); }
+static void geo_env(const char* k, const char* v)
+{
+    if (getenv(k)) return;
+#ifdef _WIN32
+    _putenv_s(k, v);
+#else
+    setenv(k, v, 1);
+#endif
+}
+#include "ext/hs_points.h"
+static void geo_switch(void)
+{
+    const char* e = getenv("HS_GEO");
+    if (!hs_geo_points) {                /* the freeing guard's places are not all there in this edition: never without the guard */
+        const char* p = getenv("PS3RECOMP_ENG_GEO_INPLACE");
+        if ((e && *e && strcmp(e, "0")) || (p && atoi(p) > 0)) {
+            fprintf(stderr, "[geo] REFUSED: a place the freeing guard needs was not found or is not the same in this edition (%s); geometry goes today's way\n", hs_guard_points_note);
+#ifdef _WIN32
+            _putenv_s("PS3RECOMP_ENG_GEO_INPLACE", "0"); _putenv_s("RSX_GEO_TURNS", "");
+#else
+            setenv("PS3RECOMP_ENG_GEO_INPLACE", "0", 1); unsetenv("RSX_GEO_TURNS");
+#endif
+        }
+        return;
+    }
+    if (!e || !*e || !strcmp(e, "0")) return;
+    geo_env("PS3RECOMP_ENG_GEO_INPLACE", "1"); geo_env("PS3RECOMP_ENG_GEO_RAW", "1");
+    const char* w = strchr(e, ':');
+    if (w) geo_env("RSX_GEO_TURNS", e);
+    if (w && strchr(w, 'k')) { geo_env("PS3RECOMP_ENG_GEO_CHECK", "2"); geo_env("PS3RECOMP_ENG_GEO_CHECK_EVERY", "7"); }
+    fprintf(stderr, "[geo] HS_GEO=%s\n", e);
+}
+#if defined(__PROSPERO__)
+/* The RSX's local memory in one piece that the GPU may read, before anything touches it. If the console refuses, the
+ * geometry goes today's way and the log says so. */
+static void geo_memory(void)
+{
+    extern uint32_t g_vm_premap_gfx_lo, g_vm_premap_gfx_hi;     /* runtime/memory/vm.h (weak) */
+    const char* e = getenv("PS3RECOMP_ENG_GEO_INPLACE");
+    if (!e || atoi(e) <= 0) return;
+    const uint32_t lo = 0xC0000000u, bytes = 0x0FA00000u;       /* 249 MB, up to the next 2 MB; the stacks begin at 0xD0000000 */
+    const int r = guest_arena_premap_gpu(vm_base + lo, bytes);
+    if (r == 0) { g_vm_premap_gfx_lo = lo; g_vm_premap_gfx_hi = lo + bytes; geo_range(lo, bytes); ps3_gpu_range_test(); ps3_gpu_range_check("at the start"); }
+    else { setenv("PS3RECOMP_ENG_GEO_INPLACE", "0", 1); unsetenv("RSX_GEO_TURNS"); }
+    fprintf(stderr, "[geo] %u MB of local memory in one piece for the GPU: %s (code 0x%X)\n", bytes >> 20,
+            r == 0 ? "ok" : "REFUSED, geometry goes today's way", (unsigned)r);
+}
+#endif
+
 static bool alloc_guest_vm(void)
 {
+    geo_switch();
+#if !defined(__PROSPERO__)
+    if (const char* e = getenv("PS3RECOMP_ENG_GEO_INPLACE")) if (atoi(e) > 0) { geo_range(0xC0000000u, 0x0FA00000u); ps3_gpu_range_check("at the start"); }
+#endif
 #ifdef _WIN32
     AddVectoredExceptionHandler(1, vm_commit_veh);
     vm_base = (uint8_t*)VirtualAlloc(NULL, VM_SIZE, MEM_RESERVE, PAGE_READWRITE);
@@ -455,6 +708,7 @@ static bool alloc_guest_vm(void)
                  * main memory is the first 256) as one 2 MiB-aligned
                  * direct-memory mapping instead of 64 KiB units committed on
                  * first touch -- for large pages (flight 27, an A/B). */
+                geo_memory();
                 extern uint32_t g_vm_premap_end;   /* runtime/memory/vm.h (weak) */
                 if (const char* pm = getenv("HS_PS5_PREMAP_MB")) {
                     const uint32_t mb = (uint32_t)atoi(pm);
@@ -550,8 +804,11 @@ static void port_extension_stop_once(void)
     if (auto stop = port_extension()->stop) stop();
 }
 
+extern "C" void hs_trap_init(void);   /* test flights: ext/hs_trap.cpp */
+extern "C" void ps3_memcmp_init(void);
 int main(int argc, char** argv)
 {
+    hs_trap_init();
     if (argc < 2) {
         printf("usage: %s <PPU ELF>\n", argv[0]);
         return 2;
@@ -570,6 +827,7 @@ int main(int argc, char** argv)
 
     /* Build extensions (port_extension.h): null unless one is registered. */
     if (auto prepare = port_extension()->prepare) prepare(argv[1]);
+    ps3_memcmp_init();      /* HS_MEMCMP, runtime/platform/fast_memcmp.c */
 
     if (!alloc_guest_vm()) {
         fprintf(stderr, "ERROR: could not allocate the guest address space\n");
@@ -581,6 +839,16 @@ int main(int argc, char** argv)
         fprintf(stderr, "ERROR: could not load %s\n", argv[1]);
         return 1;
     }
+
+#ifndef _WIN32
+    /* PS3_FREEZE_WATCH=<seconds without a flip> (test tool; the PS5 title starts it itself): where every thread is, written to
+     * PS3_FREEZE_FILE (hs-freeze.txt) past the log. PS3_FREEZE_PRIO: its SCHED_FIFO priority (0 = leave it). */
+    if (const char* e = getenv("PS3_FREEZE_WATCH")) if (atoi(e) > 0) {
+        const char* f = getenv("PS3_FREEZE_FILE"); const char* q = getenv("PS3_FREEZE_PRIO");
+        const int rc = ps3_freeze_watch_start(f && *f ? f : "hs-freeze.txt", atoi(e), q ? atoi(q) : 0, cellGcm_flip_request_count, nullptr);
+        fprintf(stderr, "[freeze] watch %s\n", rc ? "FAILED to start" : "on");
+    }
+#endif
 
     derive_vfs_root(argv[1]);
     printf("[boot] VFS root: %s\n", ppu_vfs_root);

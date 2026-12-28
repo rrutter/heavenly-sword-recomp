@@ -1,6 +1,6 @@
 /* hs_lineup.h: a row of test flights that advances by itself from launch to launch (2026-12-13).
  *
- * Russ flies one idea per flight and never edits the drive himself. With one eboot that holds every
+ * One idea is flown per flight, and the drive is not edited by hand. With one eboot that holds every
  * switch (all off), a flight is only a few settings; this lets the title step through them:
  *
  *   <dir>/hs-lineup.txt    one flight a line:  <flight name> <settings file>

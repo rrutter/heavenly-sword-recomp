@@ -61,9 +61,9 @@ def main():
         n += 1
     proto = (f"extern int hs_pv_hook(spu_context* ctx, void (*fn)(spu_context*), unsigned addr); "
              f"extern int hs_pv_hook_ind(spu_context* ctx, void (*fn)(spu_context*), unsigned addr); "
-             f"extern void hs_pv_icall(unsigned tg); {MARK}{nl}")
+             f"extern void hs_pv_icall_c(spu_context* ctx, unsigned tg); {MARK}{nl}")
     # indirect calls announce their target (hs_pv_hook_ind)
-    text = text.replace("ctx->host_depth++; spu_indirect_branch(ctx);", "ctx->host_depth++; hs_pv_icall(_tg); spu_indirect_branch(ctx);")
+    text = text.replace("ctx->host_depth++; spu_indirect_branch(ctx);", "ctx->host_depth++; hs_pv_icall_c(ctx, _tg); spu_indirect_branch(ctx);")
     if proto not in text:
         incs = list(re.finditer(r"^#include [^\n]*\n", text[:20000], re.M))
         at = incs[-1].end() if incs else 0

@@ -10,6 +10,11 @@ if(MINGW)
     # clang-cl (the gold build) has no errno from math functions, so sqrtf and friends
     # stay single instructions; the GNU target's default would turn them into calls.
     add_compile_options(-fno-math-errno)
+    # MinGW ignores __declspec(thread): the variable is silently shared by all threads. Use __thread
+    # there; an ignored attribute stops the build.
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        add_compile_options(-Werror=unknown-attributes)
+    endif()
     # one self-contained exe: the C++ runtime and libunwind linked in, no DLLs beside it
     add_link_options(-static)
 endif()
@@ -74,6 +79,16 @@ if(NOT RECOMP_SOURCES)
 endif()
 list(LENGTH RECOMP_SOURCES RECOMP_SOURCE_COUNT)
 message(STATUS "Lifted sources:  ${RECOMP_SOURCE_COUNT} file(s)")
+# scripts/guard_points.py writes hs_guard_points.cpp beside the lifted code: which optional features' places it found in this edition.
+# Without it the program is built all the same and refuses both (port/ext/hs_points.h).
+if(NOT EXISTS "${RECOMP_DIR}/hs_guard_points.cpp")
+    message(WARNING "No hs_guard_points.cpp in ${RECOMP_DIR}: geometry in place and the later wait will be REFUSED (run scripts/guard_points.py)")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/ext/hs_geo_guard.cpp" PROPERTIES COMPILE_DEFINITIONS HS_NO_GUARD_POINTS)
+endif()
+# the release builder's note for the log's first line about native main (port/ext/hs_native_note.h); a folder lifted by hand has none
+if(NOT EXISTS "${RECOMP_DIR}/hs_native_note.cpp")
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/ext/hs_pn.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/ext/hs_pn_none.cpp" APPEND PROPERTY COMPILE_DEFINITIONS HS_NO_NATIVE_NOTE)
+endif()
 
 # ---------------------------------------------------------------------------
 # ps3recomp runtime library
@@ -109,7 +124,7 @@ else()
     file(GENERATE OUTPUT "${HLE_NID_SOURCE_LIST}" CONTENT "${HLE_NID_SOURCES}\n")
     add_custom_command(
         OUTPUT "${HLE_NID_TABLE}"
-        COMMAND "${Python3_EXECUTABLE}"
+        COMMAND "${Python3_EXECUTABLE}" -X utf8
                 "${PS3RECOMP_DIR}/tools/gen_hle_nids.py"
                 --out "${HLE_NID_TABLE}" --all
         DEPENDS "${PS3RECOMP_DIR}/tools/gen_hle_nids.py"
@@ -159,7 +174,7 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
     option(HS_KEEP_GEN_MTIME "Unchanged generated SPU sources keep their time stamp across CMake re-runs" ON)
     if(HS_KEEP_GEN_MTIME)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
-        execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/keep_mtime.py" save
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/keep_mtime.py" save
                                 "${CMAKE_CURRENT_BINARY_DIR}/generated_spu" "${CMAKE_CURRENT_BINARY_DIR}/generated_spu_mtime.json"
                         OUTPUT_VARIABLE _km_out ERROR_VARIABLE _km_err)
         string(STRIP "${_km_out}${_km_err}" _km_out)
@@ -176,7 +191,7 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
     set(_memserv_done OFF)
     foreach(src IN LISTS SPU_GENERATED_SOURCES)
         if(src MATCHES "/spu_71a901c9[0-9a-f]*/spu_recomp\\.c$")
-            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_memserv_fix.py" "${src}"
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_memserv_fix.py" "${src}"
                             RESULT_VARIABLE mrc OUTPUT_VARIABLE mout ERROR_VARIABLE merr)
             if(NOT mrc EQUAL 0)
                 message(FATAL_ERROR "spu_memserv_fix.py failed on ${src}:\n${mout}\n${merr}")
@@ -211,7 +226,7 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
                     endif()
                 endforeach()
                 if(names)
-                    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_promote_regs.py"
+                    execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_promote_regs.py"
                                             "${src}" ${names}
                                     RESULT_VARIABLE prc OUTPUT_VARIABLE pout ERROR_VARIABLE perr)
                     if(NOT prc EQUAL 0)
@@ -240,7 +255,7 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
                 endforeach()
             endif()
             if(_take AND src MATCHES "spu_recomp\\.c$")
-                execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_promote_regs.py"
+                execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_promote_regs.py"
                                         "${src}" --all
                                 RESULT_VARIABLE prc OUTPUT_VARIABLE pout ERROR_VARIABLE perr)
                 if(NOT prc EQUAL 0)
@@ -259,7 +274,7 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         foreach(src IN LISTS SPU_GENERATED_SOURCES)
             if(src MATCHES "/spu_33884ea3[0-9a-f]*/spu_recomp\\.c$")
-                execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_native_hooks.py"
+                execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_native_hooks.py"
                                         "${src}" F750=hs_native_fmod_synth FD0=hs_native_fmod_mix8 136C=hs_native_fmod_mix8_check 37F8=hs_native_fmod_resample EBD8=hs_native_fmod_dct64 13250=hs_native_fmod_dct36 10C78=hs_native_fmod_pow 1660=hs_native_fmod_dot 1FF4=hs_native_fmod_mono8 1E8C=hs_native_fmod_quadmix 2448=hs_native_fmod_copy16 25AC=hs_native_fmod_set16 2634=hs_native_fmod_set16b 3970=hs_fuse_interp 30D0=hs_fuse_resamp
                                 RESULT_VARIABLE hrc OUTPUT_VARIABLE hout ERROR_VARIABLE herr)
                 if(NOT hrc EQUAL 0)
@@ -269,7 +284,7 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
                 message(STATUS "HS_SPU_NATIVE_HOOKS: ${hout}")
                 # hot loops fused into native C loops (scripts/spu_loop_fuse.py); generated
                 # from the lifted code at configure time, never committed (it is game code)
-                execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_loop_fuse.py"
+                execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/spu_loop_fuse.py"
                                         "${src}" "${CMAKE_BINARY_DIR}/hs_fmod_fused.c"
                                         "copy16:2448:(int64_t)(r12._u32[0] >> 4)"
                                         "interp:3970:(int64_t)(int32_t)r9._u32[0] - (int32_t)r13._u32[0]"
@@ -326,7 +341,7 @@ ${ferr}")
                 if(src MATCHES "/${pre}[0-9a-f]*/spu_recomp\\.c$")
                     if(HS_PHYS_NATIVE_TREES)
                         # before the hooks: it reads the plain lift
-                        execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/${_nt_py}" "${src}" "${CMAKE_BINARY_DIR}/hs_nt_${pre}.c" ${_nt_args}
+                        execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/${_nt_py}" "${src}" "${CMAKE_BINARY_DIR}/hs_nt_${pre}.c" ${_nt_args}
                                         RESULT_VARIABLE nrc OUTPUT_VARIABLE nout ERROR_VARIABLE nerr)
                         if(NOT nrc EQUAL 0)
                             message(FATAL_ERROR "spu_native_tree.py failed on ${src}: ${nout} ${nerr}")
@@ -336,7 +351,7 @@ ${ferr}")
                         # Split into parts that compile in parallel (scripts/hs_nt_split.py):
                         # one 8 MB translation unit took clang over an hour. HS_PHYS_NT_SPLIT=0: whole.
                         if(HS_PHYS_NT_SPLIT GREATER 0)
-                            execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/hs_nt_split.py" "${CMAKE_BINARY_DIR}/hs_nt_${pre}.c" ${HS_PHYS_NT_SPLIT} ${_nt_idle}
+                            execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/hs_nt_split.py" "${CMAKE_BINARY_DIR}/hs_nt_${pre}.c" ${HS_PHYS_NT_SPLIT} ${_nt_idle}
                                             RESULT_VARIABLE src_rc OUTPUT_VARIABLE sout ERROR_VARIABLE serr)
                             if(NOT src_rc EQUAL 0)
                                 message(FATAL_ERROR "hs_nt_split.py failed: ${sout} ${serr}")
@@ -348,7 +363,7 @@ ${ferr}")
                             list(APPEND _pv_native_srcs "${CMAKE_BINARY_DIR}/hs_nt_${pre}.c")
                         endif()
                     endif()
-                    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/${_vh_py}" "${src}"
+                    execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/${_vh_py}" "${src}"
                                     RESULT_VARIABLE vrc OUTPUT_VARIABLE vout ERROR_VARIABLE verr)
                     if(NOT vrc EQUAL 0)
                         message(FATAL_ERROR "spu_verify_hooks.py failed on ${src}:
@@ -674,7 +689,7 @@ endif()
 
 # scripts/keep_mtime.py, second half (see ps3recomp_generate_spu above): must stay the last thing here.
 if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS AND HS_KEEP_GEN_MTIME)
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/keep_mtime.py" restore
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/keep_mtime.py" restore
                             "${CMAKE_CURRENT_BINARY_DIR}/generated_spu" "${CMAKE_CURRENT_BINARY_DIR}/generated_spu_mtime.json"
                     OUTPUT_VARIABLE _km_out ERROR_VARIABLE _km_err)
     string(STRIP "${_km_out}${_km_err}" _km_out)

@@ -17,6 +17,8 @@ The system provides Python 3.9+, CMake 3.20+, Ninja, clang (and clang-20 + lld-2
 names the packages when one is missing. Nothing from the game is inside: run scripts/leakscan.py --tree on src/.
 """
 import argparse, glob, os, shutil, stat, sys, tarfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pack_kit
 
 LAUNCH = r'''#!/bin/sh
 # Heavenly Sword Builder (Linux): checks the tools, then opens the builder's page in your browser.
@@ -71,6 +73,7 @@ def main():
     ap.add_argument("--tools", required=True, help="sdl2-headers, vulkan-headers, glslang-linux, ps5-kit")
     ap.add_argument("--wheels", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--llvm", default="/usr/lib/llvm-20/bin", help="LLVM 20's programs (llvm-objcopy)")
     ap.add_argument("--tar", action="store_true")
     a = ap.parse_args()
     root = os.path.join(os.path.abspath(a.out), "HeavenlySwordBuilder")
@@ -84,6 +87,7 @@ def main():
         shutil.copytree(src, os.path.join(root, "tools", t), symlinks=False,
                         ignore=shutil.ignore_patterns("__pycache__", "win", "configure.log", "LABLOG.md", "QUEST.md"))
     shutil.rmtree(os.path.join(root, "tools", "ps5-kit", "title", "hs"), ignore_errors=True)
+    pack_kit.strip_debug(os.path.join(root, "tools", "ps5-kit"), a.llvm)
     os.makedirs(os.path.join(root, "wheels"))
     for w in glob.glob(os.path.join(a.wheels, "*.whl")):
         shutil.copy2(w, os.path.join(root, "wheels"))

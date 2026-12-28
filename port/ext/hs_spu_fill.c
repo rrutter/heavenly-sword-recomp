@@ -12,6 +12,7 @@
  * difference switches the feature off for the run. One line every 10 s: clears done and bytes.
  * hs_spu_fill_tick() rides on the job hooks (hs_lean_tick in hs_lean.c). */
 #include "hs_spu_fill.h"
+#include "hs_init_wait.h"
 #include "spu_helpers.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,7 +163,7 @@ static int fill_selftest(void)      /* 1 = passed, -1 = could not run (a write d
 static void fill_init(void)
 {
     static int s_lock;
-    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) { }
+    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();   /* the holder prints: give up the CPU */
     if (g_mode < 0) {
         const char* e = getenv("HS_SPU_FILL");
         int mode = e && *e ? atoi(e) : HS_SPU_FILL_DEFAULT;

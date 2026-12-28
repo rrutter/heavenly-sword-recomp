@@ -6,7 +6,7 @@
 # Usage: scripts\play.ps1 [-Env @{PS3_VERBOSE='1'}] [-Label 1-1-fight] [-NoMimic]
 # Settings file: play\hs-env.txt (NAME=value lines, e.g. HS_SHOW_FPS=1), read at every start.
 #
-# MIMIC (Russ's idea, 2026-12-03): every session is recorded, so Claude can later
+# MIMIC (since 2026-12-03): every session is recorded, so Claude can later
 # play a level with a human's real inputs instead of a fixed button script. Each
 # change of buttons, sticks, pressure and motion is saved, keyed on the game's
 # frame (flip) count, into run\mimic\<stamp>[-<Label>]\: pad.txt, save\ (the save

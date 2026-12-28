@@ -45,7 +45,7 @@ def main():
     files = sorted(f for f in os.listdir(rdir) if f.startswith("ppu_recomp_") and f.endswith(".cpp"))
     texts = {}
     for f in files:
-        with open(os.path.join(rdir, f), newline="") as fh:
+        with open(os.path.join(rdir, f), newline="", encoding="utf-8") as fh:
             texts[f] = fh.read()
     if undo:
         total = 0
@@ -57,7 +57,7 @@ def main():
                 return f"{{ g_trampoline_fn = (void(*)(void*)){stub}; return; }}"
             s2, n = MARK.subn(back, s)
             if n:
-                with open(os.path.join(rdir, f), "w", newline="") as fh:
+                with open(os.path.join(rdir, f), "w", newline="", encoding="utf-8") as fh:
                     fh.write(s2)
             total += n
         print("restored %d site(s)" % total)
@@ -99,7 +99,7 @@ def main():
         out.append(TAIL.sub(do_tail, s2[pos:]))
         s3 = "".join(out)
         if s3 != s:
-            with open(os.path.join(rdir, f), "w", newline="") as fh:
+            with open(os.path.join(rdir, f), "w", newline="", encoding="utf-8") as fh:
                 fh.write(s3)
     print("inlined %d call site(s), %d tail branch(es)" % (calls, tails))
 

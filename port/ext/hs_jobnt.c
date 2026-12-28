@@ -34,9 +34,10 @@
  * after the worker returned. A root with other side effects must not be checked
  * this way.
  *
- * Unset = the build's default: HS_JOBNT_DEFAULT (0 until Russ has played on it).
+ * Unset = the build's default: HS_JOBNT_DEFAULT (0 until it has been played on).
  * Built with the job modules' own flags (port/cmake/hs_spu_extra.cmake). */
 #include "spu_context.h"
+#include "hs_init_wait.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,7 +49,7 @@
 #if defined(_MSC_VER) && !defined(__clang__)
 #  error needs clang
 #endif
-#if defined(_WIN32)
+#if defined(_MSC_VER)
 #  define JN_TLS __declspec(thread)
 #else
 #  define JN_TLS __thread
@@ -209,14 +210,20 @@ static JN_TLS int t_ab_have, t_ab_val;
  * what the first left: counted and reported, and a root that makes one must not be checked this way.
  * A get is noted with the bytes it brought in (summed in local store right after it ran, so there is no gap
  * between the sum and the copy): the second run reads game memory again, and when another thread changed
- * a source in between, the two runs were handed different input. Such a call
- * says nothing about the tree; it is counted apart ("input changed between the runs"), not as a MISMATCH. */
+ * a source in between, the two runs would work on different input. So the first run's bytes are kept, and where the
+ * second run's same get brought other bytes, it is handed the first run's ("handed the first run's input", counted):
+ * both runs work on one input and every call is judged. Only past the room for those bytes (JN_KEEP_MAX a call) does
+ * the older rule hold: counted apart ("input changed between the two runs"), not as a MISMATCH. */
 extern void wwsjob_mfc_watch(void (*fn)(spu_context*, uint32_t));
 extern void wwsjob_mfc_watch_after(void (*fn)(spu_context*, uint32_t));
 extern uint8_t* vm_base;
-typedef struct { uint32_t cmd, lsa, ea, size; unsigned long long sum, got; } JnXfer;
+typedef struct { uint32_t cmd, lsa, ea, size; unsigned long long sum, got; uint32_t keep; } JnXfer;   /* keep: where the get's bytes are, ~0 = not kept */
 enum { JN_XFER_MAX = 2048 };
 static JN_TLS JnXfer* t_xf;
+enum { JN_KEEP_MAX = 4 << 20 };
+static JN_TLS uint8_t* t_xf_keep;
+static JN_TLS uint32_t t_xf_keep_n;
+static unsigned long long g_xf_same;          /* gets of the second run handed the first run's bytes */
 static JN_TLS JnXfer* t_xf_got;
 static JN_TLS unsigned t_xf_n[2];
 static JN_TLS int t_xf_run;
@@ -232,7 +239,7 @@ static void xfer_note(spu_context* ctx, uint32_t cmd)
     if (n >= JN_XFER_MAX || !t_xf) return;
     JnXfer* const x = &t_xf[t_xf_run * JN_XFER_MAX + n];
     const uint32_t lsa = ctx->mfc_lsa & 0x3FFFFu, size = ctx->mfc_size;
-    x->cmd = cmd & 0xFFu; x->lsa = lsa; x->ea = ctx->mfc_eal; x->size = size; x->sum = 0xCBF29CE484222325ull; x->got = 0;
+    x->cmd = cmd & 0xFFu; x->lsa = lsa; x->ea = ctx->mfc_eal; x->size = size; x->sum = 0xCBF29CE484222325ull; x->got = 0; x->keep = ~0u;
     if ((x->cmd & 0xF4u) == 0x20u) {                    /* put: the bytes that go out */
         const uint32_t m = lsa + size <= SPU_LS_SIZE ? size : SPU_LS_SIZE - lsa;
         x->sum = xfer_sum(x->sum, ctx->ls + lsa, m);
@@ -251,6 +258,47 @@ static void xfer_note(spu_context* ctx, uint32_t cmd)
             }
         }
     } else if (x->cmd == 0xD0u || (x->cmd & 0xF0u) == 0xB0u) __atomic_fetch_add(&g_xf_atomic, 1, __ATOMIC_RELAXED);
+}
+/* n bytes a get brought to local store: dir 0 = keep them, 1 = put the kept ones in their place; how many, or 0 = no room */
+static int keep_part(spu_context* ctx, uint32_t* at, uint32_t lsa, uint32_t n, int dir)
+{
+    if (*at + n > JN_KEEP_MAX) return 0;
+    if (dir) memcpy(ctx->ls + lsa, t_xf_keep + *at, n); else memcpy(t_xf_keep + *at, ctx->ls + lsa, n);
+    *at += n; return 1;
+}
+static int keep_get(spu_context* ctx, const JnXfer* x, uint32_t* at, int dir)
+{
+    if ((x->cmd & 0xF4u) == 0x40u) return keep_part(ctx, at, x->lsa, x->lsa + x->size <= SPU_LS_SIZE ? x->size : SPU_LS_SIZE - x->lsa, dir);
+    const uint32_t la = x->ea & 0x3FFF8u, lm = la + x->size <= SPU_LS_SIZE ? x->size : SPU_LS_SIZE - la;
+    uint32_t to = x->lsa;
+    for (uint32_t o = 0; o + 8 <= lm; o += 8) {
+        const uint32_t es = (((uint32_t)ctx->ls[la + o + 2] << 8) | ctx->ls[la + o + 3]) & 0x7FFFu;
+        if (to + es <= SPU_LS_SIZE && !keep_part(ctx, at, to, es, dir)) return 0;
+        to += (es + 15u) & ~15u;
+    }
+    return 1;
+}
+static void xfer_got(spu_context* ctx, uint32_t cmd);
+static void xfer_got_keep(spu_context* ctx, uint32_t cmd)
+{
+    JnXfer* const x = t_xf_got;
+    if (t_xf_run && x) {                                  /* <JN_ENV>_RACE=1|2 (a test): every 64th read of a second run spoiled as another thread would; 2: and not made good */
+        static int s_race = -1; static JN_TLS unsigned t_n;
+        if (s_race < 0) { const char* e = getenv(JN_ENV "_RACE"); s_race = e ? atoi(e) : 0; }
+        if (s_race && (x->cmd & 0xF4u) == 0x40u && !(++t_n & 63u)) { ctx->ls[(x->lsa + x->size / 2) & 0x3FFFFu] ^= 0x10u; if (s_race == 2) { xfer_got(ctx, cmd); return; } }
+    }
+    xfer_got(ctx, cmd);                                   /* its sum */
+    if (!x || (cmd & 0xFFu) != x->cmd || !t_xf_keep) return;
+    if (!t_xf_run) {
+        uint32_t at = t_xf_keep_n;
+        if (keep_get(ctx, x, &at, 0)) { x->keep = t_xf_keep_n; t_xf_keep_n = at; }
+        return;
+    }
+    const JnXfer* const a = x - JN_XFER_MAX;              /* the first run's command at the same place */
+    if ((unsigned)(a - t_xf) >= t_xf_n[0] || a->keep == ~0u || a->got == x->got) return;
+    if (a->cmd != x->cmd || a->lsa != x->lsa || a->ea != x->ea || a->size != x->size || a->sum != x->sum) return;
+    uint32_t at = a->keep;
+    if (keep_get(ctx, x, &at, 1)) { x->got = a->got; __atomic_fetch_add(&g_xf_same, 1, __ATOMIC_RELAXED); }
 }
 /* after a get or get list has run: the bytes it brought into local store (exactly what this run was handed) */
 static void xfer_got(spu_context* ctx, uint32_t cmd)
@@ -275,9 +323,11 @@ static void xfer_got(spu_context* ctx, uint32_t cmd)
 static void xfer_begin(void)
 {
     if (!t_xf) t_xf = (JnXfer*)malloc(2 * JN_XFER_MAX * sizeof(JnXfer));
+    if (!t_xf_keep) t_xf_keep = (uint8_t*)malloc(JN_KEEP_MAX);
+    t_xf_keep_n = 0;
     t_xf_n[0] = t_xf_n[1] = 0; t_xf_run = 0;
     wwsjob_mfc_watch(xfer_note);
-    wwsjob_mfc_watch_after(xfer_got);
+    wwsjob_mfc_watch_after(xfer_got_keep);
 }
 /* 1 = the two runs' transfers differ; 2 = only in what a get's source held (the input changed between the runs) */
 static int xfer_end(unsigned addr)
@@ -339,10 +389,11 @@ static void report(const char* why)
         fprintf(stderr, "[" JN_TAG "] transfers of the checked calls: %llu commands in the lifted runs (%llu puts, %llu bytes put), all compared with the native runs': "
                         "calls with a difference %llu; atomic updates seen %llu; calls with more than %d commands (the rest not compared) %llu; "
                         "calls whose input changed between the two runs %llu (of them with a different result, not counted as MISMATCH: %llu; "
-                        "of them where the changed block is one the job itself put to, or it made a put list: %llu)\n",
+                        "of them where the changed block is one the job itself put to, or it made a put list: %llu); "
+                        "reads of the second run handed the first run's input: %llu\n",
                 __atomic_load_n(&g_xf_cmds, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_puts, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_put_bytes, __ATOMIC_RELAXED),
                 __atomic_load_n(&g_xf_bad, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_atomic, __ATOMIC_RELAXED), (int)JN_XFER_MAX, __atomic_load_n(&g_xf_over, __ATOMIC_RELAXED),
-                __atomic_load_n(&g_xf_input, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_input_only, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_self, __ATOMIC_RELAXED));
+                __atomic_load_n(&g_xf_input, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_input_only, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_self, __ATOMIC_RELAXED), __atomic_load_n(&g_xf_same, __ATOMIC_RELAXED));
 #endif
     JN_FS_REPORT();
     if (g_time_root) {
@@ -443,7 +494,7 @@ static void clip_stop_diag(spu_context* ctx, unsigned addr)
     if (i > 12) return;
     static char buf[4096];
     static int s_lock;
-    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) { }
+    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();
     const uint32_t in = t_diag_in & 0x3FFF0u;
     int o = snprintf(buf, sizeof buf, "[clip-input] STOP #%d: root 0x%05X stopped itself (stop code 0x%04X, pc 0x%05X); input block at LS 0x%05X:\n",
                      i, addr, (unsigned)ctx->stop_code, ctx->pc & 0x3FFFCu, in);
@@ -494,7 +545,7 @@ u128 hs_clip_5518_kcheck(spu_context* ctx, u128 r0, u128 r1, u128 r3, u128 r4, u
         if (n <= 8) {
             static char buf[8192];
             static int s_lock;
-            while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) { }
+            while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();
             int o = snprintf(buf, sizeof buf, "[clip-kcheck] %sDIFF #%llu (call %llu): result kernel %08X lifted %08X; frame %d bytes differ (first at %05X); sp %05X planes %05X point %05X dir %05X\n",
                              hs_clip_kcheck == 2 ? "(observe) " : "", n, c, kres._u32[0], lres._u32[0], nb, first, r1._u32[0], r3._u32[0], r4._u32[0], r5._u32[0]);
             for (uint32_t a = 0; a < KC_N && o < (int)sizeof buf - 256; a += 16) {
@@ -552,6 +603,47 @@ static void run(spu_context* ctx, int (*nat)(spu_context*), unsigned addr, uint3
     abort();
 }
 
+#ifdef JN_NAN_SIGN
+/* The host's floats have not-a-number patterns, which the SPU has not. A product or sum of TWO of them is the first operand, and
+ * which one is first is the compiler's choice, for the lifted code as for a kernel. So, for the leaf functions alone:
+ *   - a word that is a not-a-number in both runs may differ (sign or contents): "invalid in both";
+ *   - a register that no caller reads after the function (JN_LEFT(addr, r), from the call sites) may differ if such a word is there
+ *     too: a loop that works ahead leaves a half-computed group from past the end of its list: "leftovers".
+ * Both counted, per call; anything else is a mismatch. With exact SPU floats (HS_ANIM_FLOATS_EXACT) nothing of this can happen and
+ * the check is bit for bit: any count here is then a fault. */
+static unsigned long long g_nan_both, g_nan_left, g_nan_ls;
+static inline int nan_word(uint32_t a) { return (a & 0x7FFFFFFFu) > 0x7F800000u; }
+static int nan_only(spu_context* ctx, unsigned addr, const uint8_t* g0, const uint8_t* g1, const uint8_t* ls0, const uint8_t* ls1)
+{
+    int left = 0, both = 0, inls = 0; uint32_t at = 0, av = 0, bv = 0;
+    for (int r = 0; r < 128; r++) for (int w = 0; w < 4; w++) {
+        uint32_t a; memcpy(&a, g1 + 16 * r + 4 * w, 4); const uint32_t b = ctx->gpr[r]._u32[w];
+        if (a == b) continue;
+        if (nan_word(a) && nan_word(b)) { both++; continue; }
+        if (!JN_LEFT(addr, r)) return 0;
+        left++;
+    }
+    for (uint32_t i = 0; i < SPU_LS_SIZE; i += 4) {
+        uint32_t a, b; memcpy(&a, ls1 + i, 4); memcpy(&b, ctx->ls + i, 4);
+        if (a == b) continue;
+        a = __builtin_bswap32(a); b = __builtin_bswap32(b);
+        if (!nan_word(a) || !nan_word(b)) return 0;
+        if (!inls) { at = i; av = a; bv = b; }
+        both++; inls++;
+    }
+    if (!both) return 0;
+    if (left) __atomic_fetch_add(&g_nan_left, 1, __ATOMIC_RELAXED);
+    if (inls) __atomic_fetch_add(&g_nan_ls, 1, __ATOMIC_RELAXED);
+    const unsigned long long n = __atomic_add_fetch(&g_nan_both, 1, __ATOMIC_RELAXED);
+    if (n <= 24 || (n & (n - 1)) == 0) {
+        uint32_t p[4]; for (int r = 0; r < 4; r++) memcpy(&p[r], g0 + 16 * (3 + r), 4);
+        fprintf(stderr, "[" JN_TAG "] root 0x%05X: words invalid in both runs differ (%d; %d of them stored, first at 0x%05X %08X / %08X; %d leftover register words); "
+                        "calls like this so far %llu, with a stored one %llu, with leftovers %llu; $3-$6 %05X %05X %05X %05X\n",
+                addr, both, inls, at, av, bv, left, n, g_nan_ls, g_nan_left, p[0], p[1], p[2], p[3]);
+    }
+    return 1;
+}
+#endif
 static void check(spu_context* ctx, void (*lifted)(spu_context*), int (*nat)(spu_context*), unsigned addr, uint32_t ret)
 {
     enum { LS = SPU_LS_SIZE, G = (int)sizeof ctx->gpr };
@@ -635,6 +727,21 @@ static void check(spu_context* ctx, void (*lifted)(spu_context*), int (*nat)(spu
 #endif
         memcpy(ls1 + lo, ctx->ls + lo, sp - lo);
     }
+#ifdef JN_IFACE
+    {   /* a function taken whole by a hand kernel: its scratch registers and its own dead frame are not part of its result */
+        unsigned frame; const int ifc = JN_IFACE(addr, &frame);
+        if (ifc) {
+            const uint32_t sp = ctx->gpr[1]._u32[0] & 0x3FFFFu, lo = sp > frame ? sp - frame : 0;
+            memcpy(g1 + 16 * 2, &ctx->gpr[2], 16);
+            memcpy(g1 + 16 * 4, &ctx->gpr[4], 16 * 76);
+            if (ifc == 1) memcpy(g1 + 16 * 3, &ctx->gpr[3], 16);
+            memcpy(ls1 + lo, ctx->ls + lo, sp - lo);
+        }
+    }
+#endif
+#ifdef JN_WHERE
+    JN_WHERE(addr, g0, ls0, ls1, ctx->ls);        /* test: where the invalid numbers are */
+#endif
     const int bad_g = memcmp(g1, ctx->gpr, G) != 0, bad_ls = memcmp(ls1, ctx->ls, LS) != 0;
     const int bad_x = ie1 != ctx->int_enable || pc1 != (ctx->pc & 0x3FFFCu);
     if (!bad_g && !bad_ls && !bad_x && !bad_xf) return;
@@ -644,6 +751,9 @@ static void check(spu_context* ctx, void (*lifted)(spu_context*), int (*nat)(spu
         if (k <= 4) fprintf(stderr, "[" JN_TAG "] root 0x%05X: a get's source changed between the two runs and the results differ (call not judged)\n", addr);
         return;
     }
+#endif
+#ifdef JN_NAN_SIGN
+    if (!bad_x && !bad_xf && JN_NAN_SIGN(addr) && nan_only(ctx, addr, g0, g1, ls0, ls1)) return;
 #endif
     const unsigned long long n = __atomic_add_fetch(&g_bad, 1, __ATOMIC_RELAXED);
     for (int i = 0; i < 4; i++) {
@@ -782,7 +892,7 @@ static void clip_input_diag(spu_context* ctx)
     if (i > 12) return;
     static char buf[8192];
     static int s_lock;
-    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) { }
+    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();
     int o = snprintf(buf, sizeof buf, "[clip-input] BAD #%d (job %llu): %u items (the job holds 64)%s; params at LS 0x%05X, input 0x%07X, "
                      "output 0x%07X, image %d\n", i, k, n, wild ? ", block address outside the buffer area" : "", p, in, out, (int)ctx->image_id);
     for (int blk = 0; blk < 4; blk++) {
@@ -830,12 +940,34 @@ static int ab_off_job(spu_context* ctx)
 }
 #endif
 
+#ifdef JN_OUTER
+/* one level up: the lifted function around the roots, with the roots native inside it, against itself with them lifted */
+static JN_TLS int t_outer; static JN_TLS uint32_t t_outer_job; static JN_TLS void (*t_outer_fn)(spu_context*);
+static unsigned long long g_outer;
+static int outer_run(spu_context* ctx)
+{
+    const uint32_t ret = ctx->gpr[0]._u32[0] & 0x3FFFCu;
+    const int b = t_bypass; void (*const fn)(spu_context*) = t_outer_fn;
+    t_bypass = 0; t_outer_job = wwsjob_native_job_seq(ctx); t_outer = 1;
+    fn(ctx);
+    spu_drain_call(ctx, ret);
+    t_outer = 0; t_bypass = b;
+    const unsigned long long n = __atomic_add_fetch(&g_outer, 1, __ATOMIC_RELAXED);
+    if (n == 100 || (n & 0xFFFFu) == 0) fprintf(stderr, "[" JN_TAG "] one level up: %llu calls checked, MISMATCHES %llu; whole calls inside: sampler %llu (not taken %llu), key search %llu (not taken %llu); transfers compared: %llu commands, %llu puts, %llu bytes put, calls with a difference %llu, input changed %llu\n",
+                                                n, g_bad, g_full_n[0], g_full_not[0], g_full_n[1], g_full_not[1], g_xf_cmds, g_xf_puts, g_xf_put_bytes, g_xf_bad, g_xf_input);
+    return 0;
+}
+#endif
+
 /* The hook at the top of a lifted root. 1 = done here (the lifted function returns at once);
  * 0 = run the lifted body. */
 int hs_jobnt_hook(spu_context* ctx, void (*lifted)(spu_context*), int (*nat)(spu_context*), unsigned addr)
 {
     int mode = g_mode;
     if (__builtin_expect(mode < 0, 0)) mode = init();
+#ifdef JN_SKIP
+    if (JN_SKIP(addr)) return 0;                  /* a kernel handed its call back: the lifted function runs */
+#endif
     {   /* the lean-exits switch (hs_lean.c): its turns and report ride on the job hooks */
         extern void hs_lean_tick(void);
         static JN_TLS unsigned t_lt;
@@ -875,8 +1007,29 @@ int hs_jobnt_hook(spu_context* ctx, void (*lifted)(spu_context*), int (*nat)(spu
     }
 #endif
     if (!mode || t_bypass) return 0;
+#ifdef JN_OUTER
+    if (__builtin_expect(t_outer, 0)) {                    /* inside the check one level up: the roots run native, nothing is checked again */
+        if (wwsjob_native_job_seq(ctx) != t_outer_job) t_outer = 0;
+        else {
+            const uint32_t oret = ctx->gpr[0]._u32[0] & 0x3FFFCu;
+            if (JN_OUTER(addr) || (g_skip_root && addr == g_skip_root) || !ctx->host_depth || (ctx->drain_ret_pc & 0x3FFFCu) != oret) return 0;
+            run(ctx, nat, addr, oret);
+            return 1;
+        }
+    }
+    if (mode == 2 && JN_OUTER(addr)) {
+        const uint32_t oret = ctx->gpr[0]._u32[0] & 0x3FFFCu;
+        if (!ctx->host_depth || (ctx->drain_ret_pc & 0x3FFFCu) != oret) return 0;
+        t_outer_fn = lifted;
+        check(ctx, lifted, outer_run, addr, oret);
+        return 1;
+    }
+#endif
     if (g_skip_root && addr == g_skip_root) return 0;
     if (g_skip_root2 && addr == g_skip_root2) return 0;
+#ifdef JN_FAST
+    if (mode == 1) { int done; if (JN_FAST(ctx, nat, addr, done)) return done; }
+#endif
 #ifdef JN_ROOT_LIFTED
     /* a root with a switch of its own (hs_jobnt_anim.c): lifted while that switch is off */
     const int root_lifted = JN_ROOT_LIFTED(addr);

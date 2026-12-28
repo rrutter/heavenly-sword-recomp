@@ -470,7 +470,7 @@ def main():
          "   thread-local test at every channel op / host call (emulated TLS = a call each on the PS5) */",
          "#if defined(HS_NT_NO_EV)",
          "#define hs_nt_ev 0",
-         "#elif defined(_WIN32)",
+         "#elif defined(_MSC_VER)",
          "extern __declspec(thread) int hs_nt_ev;",
          "#else",
          "extern __thread int hs_nt_ev;",

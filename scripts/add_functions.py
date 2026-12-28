@@ -7,7 +7,7 @@ static constructors run. Found originally on day 2 of the old project (Bug A).
 """
 import json, sys
 path = sys.argv[1]
-fns = json.load(open(path))
+fns = json.load(open(path, encoding="utf-8"))
 extra = [{"start": "0x10200", "end": "0x10210", "toc": "0xef4808"}]
 have = {int(f["start"], 16) for f in fns}
 for e in extra:
@@ -15,4 +15,4 @@ for e in extra:
         fns.append(e)
         print("added", e["start"])
 fns.sort(key=lambda f: int(f["start"], 16))
-json.dump(fns, open(path, "w"), indent=1)
+json.dump(fns, open(path, "w", encoding="utf-8"), indent=1)

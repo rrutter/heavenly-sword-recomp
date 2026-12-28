@@ -73,6 +73,11 @@ def system_checks(install):
                                              "/usr/lib64/libvulkan.so.1"))
     out.append({"ok": vk, "what": "Vulkan graphics driver" + (" found" if vk else " not found"),
                 "fix": "" if vk else "Install the latest driver for your graphics card, then open the builder again."})
+    from . import cpu
+    fma = cpu.has_fma3()
+    if fma is not None:
+        out.append({"ok": fma, "what": "Processor" + (" with FMA3" if fma else " without FMA3"),
+                    "fix": "" if fma else cpu.NEEDS + " The PS5 version can still be built here."})
     from .compile import free_memory_gb
     mem = free_memory_gb()
     if mem is not None:
@@ -93,12 +98,13 @@ def browse(kind):
                 ps = ("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
                       "$d.Description='The folder with your Heavenly Sword game (PS3_GAME inside)';"
                       "if($d.ShowDialog() -eq 'OK'){$d.SelectedPath}")
-            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True)
+            ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + ps      # else a folder name comes in the PC's own code page
+            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True, encoding="utf-8", errors="replace")
             return r.stdout.strip() or None
         for tool, args in (("zenity", ["--file-selection"] + (["--directory"] if kind != "file" else [])),
                            ("kdialog", ["--getexistingdirectory" if kind != "file" else "--getopenfilename", "."])):
             if shutil.which(tool):
-                r = subprocess.run([tool] + args, capture_output=True, text=True)
+                r = subprocess.run([tool] + args, capture_output=True, text=True, encoding="utf-8", errors="replace")
                 return r.stdout.strip() or None
     except Exception:
         pass
@@ -185,6 +191,9 @@ def explain(lines):
         return "The drive ran out of space. Free some space, then press Build again."
     if "MemoryError" in text or "out of memory" in text.lower():
         return "The PC ran out of memory. Close other programs, then press Build again."
+    if "lacks FMA3" in text:
+        from .cpu import NEEDS
+        return "This processor lacks FMA3, so the game cannot run on this PC. " + NEEDS
     if "decryption module" in text or "RPCS3" in text:
         return "This builder can't unlock your copy by itself. Decrypt it once with RPCS3, then try again."
     return "The build stopped with an error. Press Build to try again; if it happens again, use Copy details for a bug report."

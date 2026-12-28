@@ -12,6 +12,7 @@
  *   HS_SPU_LEAN_BREAK=1    the control: one check in 64 has a register of the lean result spoiled.
  * The turns and the report are driven from the job hooks (hs_jobnt.c calls hs_lean_tick). */
 #include "spu_context.h"
+#include "hs_init_wait.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,7 +42,7 @@ static long long now_s(void)
 static void lean_init(void)
 {
     static int s_lock;
-    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) { }
+    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) HS_INIT_WAIT();   /* the holder prints: give up the CPU */
     if (g_mode < 0) {
         const char* e = getenv("HS_SPU_LEAN");
         int mode = e && *e ? atoi(e) : HS_SPU_LEAN_DEFAULT;

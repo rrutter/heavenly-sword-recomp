@@ -177,10 +177,10 @@ def main():
     if len(args) != 1:
         sys.exit(__doc__)
     path = args[0]
-    src = open(path, newline="").read()
+    src = open(path, newline="", encoding="utf-8").read()
     if MARK in src:
         if out_path and out_path != path:
-            open(out_path, "w", newline="").write(src)
+            open(out_path, "w", newline="", encoding="utf-8").write(src)
         print("%s: already lean" % path)
         return
     nl = "\r\n" if "\r\n" in src[:4096] else "\n"
@@ -227,7 +227,7 @@ def main():
         i = j + 1
     if not ab:
         out.insert(0, MARK + nl)
-    open(out_path or path, "w", newline="").write("".join(out))
+    open(out_path or path, "w", newline="", encoding="utf-8").write("".join(out))
     print("%s: %d promoted functions made lean (%d straight, %d with labels, %d complex); %d conditional exits store only when taken; "
           "registers written at an exit %d -> %d; %d loads moved to first use%s"
           % (out_path or path, st["funcs"], st["straight"], st["labelled"], st["complex"], st["sunk"], st["stores_before"],

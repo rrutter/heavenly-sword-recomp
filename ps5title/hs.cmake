@@ -10,6 +10,9 @@
 include(${CMAKE_CURRENT_LIST_DIR}/hs_paths.cmake)
 target_sources(samples PRIVATE ${ROOT}/hs/title_main.cpp)
 target_compile_definitions(samples PRIVATE PS5_TITLE_MAIN)
+if(HS_BUILD_STAMP)
+	set_source_files_properties(${ROOT}/hs/title_main.cpp PROPERTIES COMPILE_DEFINITIONS "HS_BUILD_STAMP=\"${HS_BUILD_STAMP}\"")
+endif()
 # stb_image comes once, from the port (whole-archive); the template's glTF loader uses it
 target_compile_definitions(samples PRIVATE PS5_STB_IMAGE_ELSEWHERE)
 target_include_directories(samples PRIVATE ${HS_REPO}/ps3recomp/include)
@@ -62,6 +65,8 @@ endforeach()
 string(APPEND hs_local_names "        __wrap_clock_gettime;\n")
 string(APPEND hs_local_names "        __wrap___emutls_get_address;\n")
 string(APPEND hs_local_names "        ps3_log_drain;\n")
+string(APPEND hs_local_names "        __wrap_memcmp;\n")
+string(APPEND hs_local_names "        __wrap_sceVideoOutSubmitFlip;\n")
 file(WRITE ${hs_local_map} "{\n    local:\n${hs_local_names}};\n")
 
 # The port's archive whole: its extensions (hs_defaults.cpp's settings, the HLE
@@ -74,8 +79,12 @@ set(PS5_TITLE_LINK_INPUTS --start-group --whole-archive ${hs_build}/libMyGameRec
 	# every clock_gettime in the port and the SDK reaches title_main.cpp's
 	# __wrap_clock_gettime (the cycle-counter clock, HS_TSC_CLOCK)
 	--wrap=clock_gettime
+	# every flip the graphics library hands to the display (hs_vblank.h, HS_PACE_LOG)
+	--wrap=sceVideoOutSubmitFlip
 	# every emulated-TLS access reaches title_main.cpp's census (flight 41, HS_TLSCOUNT)
 	--wrap=__emutls_get_address
+	# every memory compare of the program (HS_MEMCMP, ps3recomp/runtime/platform/fast_memcmp.c)
+	--wrap=memcmp
 	# every pthread object made or destroyed reaches title_main.cpp's census
 	# (flight 62, HS_PTHREAD_WATCH): the PS5 ran out of thread-library memory
 	--wrap=pthread_mutex_init

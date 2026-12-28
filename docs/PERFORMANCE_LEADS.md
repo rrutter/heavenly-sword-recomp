@@ -4,14 +4,17 @@ Ideas for making the port faster that are still open: not tried yet, or only sta
 [PERFORMANCE_DEAD_ENDS.md](PERFORMANCE_DEAD_ENDS.md). Read that one first, so a lead here does not turn
 out to be a dead end you could have skipped.
 
+FPS figures from flights before 231 read a few percent high, and their "ms a frame" a few percent low, except the yardstick and the first table below.
+
 How to read it:
 
 - A **flight** is a numbered test build played on a jailbroken PS5. Only flights count for speed. The PC
   is a correctness test: in our army battle the PC waits about 2.2 ms a frame on animation jobs, the PS5
   about 7 in its test level.
 - The yardstick is level 5-1, "Bohan's Army": one full fight with barrels and catapults, about five minutes.
-  A real PS3 averages 19.3 FPS there. The port, on December 24, 2026: 31.2 average, 28.3 in its worst
-  30 seconds. On December 23: 29.1 and 25.2. On December 22: 28.0 and 26.5.
+  A real PS3 averages 19.3 FPS there. The port, builder 0.1.13 (December 24, 2026): 29.0 average, 26.9 in its worst 30 seconds. The test line
+  behind 0.1.14, in two fights without test switches (flight 264, December 26 and 27): 31.4 and 32.2 average, 28.4 and 27.5 in the worst 30 seconds. Two fights
+  of one and the same program can differ by 1 to 1.5 FPS.
 - **Gains marked "guess" are guesses.** Everything else is a measurement, or says what it is.
 - Names in backticks are the port's own switches. Not all of them exist in this repository.
 
@@ -26,17 +29,17 @@ How to read it:
 
 ## Where a frame goes
 
-5-1 on the PS5, flight 207. A frame is 35.7 ms, so a 30 FPS average needs 2.4 ms less.
+5-1 on the PS5, flight 207, December 22. The frame is about 7 ms shorter today, and the render thread about 6, but the shape is the same.
 
 | | ms a frame |
 |---|---|
-| Main thread: its own work, plus smaller waits | 24.6 |
-| Main thread: waiting for soldier animation jobs (the "list wait") | 7.1 |
-| Main thread: waiting for the rest of the job list, mostly army jobs (the "drain") | 4.0 |
-| Render thread, running beside the main thread | 29.3 (81% busy, about 4,900 draws) |
+| Main thread: its own work, plus smaller waits | 26.7 |
+| Main thread: waiting for soldier animation jobs (the "list wait") | 7.7 |
+| Main thread: waiting for the rest of the job list, mostly army jobs (the "drain") | 4.3 |
+| Render thread, running beside the main thread | 31.7 (81% busy, about 4,900 draws) |
 
 The game's heavy work runs as short **jobs**. On the PS3 the SPU processors ran them; here five worker threads do.
-Worker time a frame: animation 28 ms, batch render 23, cloth 14, army 11, renderer 8, culling 7.
+Worker time a frame: animation 30 ms, batch render 25, cloth 15, army 12, renderer 9, culling 8.
 
 The main thread's own work is flat: the largest single game function is under 3% of it. So the leads are the
 waits, the render thread and small runtime costs.
@@ -63,29 +66,65 @@ waits, the render thread and small runtime costs.
 - Much shorter PS5 builds (flight 214): the generated files with code the PS5 never runs skip one slow compiler step. 46,000 seconds of
   processor time went down to 1,700, with no FPS difference that shows. Some jobs measured 1 to 4% slower, not explained.
 
-## Planned next
+## New in 0.1.14
 
-Two pieces of work, in this order. Each goes into this port only in a form that gives exactly the same result.
+PS5 only. Each piece gives exactly the same result as the code it replaces.
 
-1. **Geometry read by the GPU straight from the game's memory**, instead of checking and copying it every frame. That stage is 8.7 ms
-   of the render thread. Guess: up to +1.5 FPS early in the fight, little later on. A test on the PS5 shows
-   that the driver allows it and that the GPU sees what the CPU has just written. The CPU was 2 to 7% slower on that memory in one
-   measurement. Open: how to stop the game from overwriting it before the GPU has read it.
-2. **Cloth on the GPU.** About 11 ms of CPU time a frame, spread over several threads. Guess: +1.5 to +2 FPS. It belongs in this port only
-   if it is bit-identical, and it might be: in a test on the PS5 the GPU's add and multiply gave the CPU's
-   result to the last bit in 262,144 cases. Its divide, square root and fused multiply-add did not, so a solver has to do without them.
-   Not built yet. If it turns out not to be exact, it is one of the [remaster ideas](REMASTER_IDEAS.md).
+- **The GPU reads most of the geometry straight from the game's memory**, so the render thread copies far less of it (21.8 million pieces read in place, 3.3 million still copied, flight 251). 5-1, flights 248 and 249: +1.35 FPS, give
+  or take 0.27, and the render thread 5.6 ms a frame shorter. In a compare mode on the PS5, 631,610 draws in three levels: 0 different (not covered there: the prologue, 1-4, 2-4, 2-10 and the last part of the final fight). In 2-2 the frame did
+  not change (flight 257), because the main thread is the limit there.
+- **The main thread waits for the soldiers' animation later**, at the first place that needs it, and the helper threads start on it early. 5-1: the frame 1.2 ms
+  shorter, give or take 0.3 (flights 256 and 272). Near the end of the fight no gain shows.
+- **362 of the main thread's own functions rewritten** from the translated form into plain code. The main thread's own work falls by about 1.2 ms a frame, but half of that
+  comes back as waiting. About +0.6 FPS in the first flight (236), +0.4 and +0.3 in later ones. These flights had all 1,904 rewritten functions; the 362 stand for about 86% of their time.
+- **The 60 FPS cap is really reached** in levels with time to spare: each picture is shown once, and the next one is due by the clock and not by the last delay. Middle part of the
+  final fight, flight 232: 53.6 to 59.95.
+- **A geometry cache with four places a slot**: fewer vertices converted twice. Less work, no FPS that shows.
+- **Small runtime costs**: shorter job starts, a faster memory compare, no repeated check of a physics program nobody wrote to, one lookup of a debug
+  setting where there were hundreds a frame. Together too small to prove in one fight.
+
+## Planned next: the main thread's work on two threads
+
+The biggest open lead.
+
+- **Saw:** for every picture the main thread first moves the world, then writes the drawing commands. What comes after the culling step in that second part is 10.5 ms a frame early in 5-1 and 7.6 ms
+  late (flight 240). Every other lead below is smaller.
+- **Idea:** a second thread finishes the picture while the main thread already starts the next update. Whatever the update changes while the picture still needs the old value is kept in notes, and
+  guards end the split for the rest of the session if something unforeseen is touched.
+- **State:** built, in **no release until it is proven exact**. On a PC, one recorded whole fight of 5-1 was played through to the win with every guard on, and again with a search in every picture
+  (21,542 pictures; no wrong value was found in what the notes cover). Each of the 34 faults planted on purpose was caught; the 23 that switch the split off were repeated on the program that would fly,
+  and the game played on after each. With the PC held to 13 processors the main thread went from about 11 ms to about 7.3 ms a picture, while the physics step grew by 1.4 ms, give or take 0.3.
+  With all processors the frame rate did not change.
+- **Not proven:** it runs two halves side by side that the original always runs one after the other. 2,047 places where the update uses a shared count have no proof yet. Reads that come too late are
+  only searched for in what was played, and that is 5-1. Other levels are not through, and it has **never run on a PS5**. A flight that only measures it is ready.
+- **Room for it on the PS5:** flight 253 ran a dummy second thread. There is a place for it, if it is not tied to one processor and never beside the main thread. Tested with plain arithmetic only; a loss of up to about 1 FPS could not be excluded.
+- **Guess**, not measured on the PS5: 2 to 4 ms off the main thread late in the fight. The ceiling is the 7.6 ms above.
+- **Dead if:** the physics step grows beside it by as much as it saves. A second render stage that never sleeps did exactly that (flights 265 and 266).
+
+## The 30 FPS floor in 5-1
+
+The average is above 30. About a quarter of the seconds are not. What holds them, from the slow seconds of flights 259 and 264:
+
+| What the second looks like | Share of the slow seconds, flight 259 / 264 | What holds it |
+|---|---|---|
+| Wide view, more than about 6,500 draws | 54% / 22% | the render thread |
+| Wide view and heavy physics | 13% / 25% | both |
+| Narrower view, heavy physics | 22% / 42% | the main thread |
+| The rest | 10% / 12% | mixed |
+
+- The render thread needs about 5.2 ms for 1,000 draws, so 6,500 draws are a whole 33 ms frame.
+- So one thread alone cannot bring the floor: the main thread and the render thread both have to get below 33 ms.
+- **The render thread in two stages** (one reads the game's commands, one hands them to the driver) is the partner for the split above. With the second stage asleep between batches, wide views with light physics
+  went from 28.0 to 30.9 FPS (flight 273: 3.4 ms a frame shorter, give or take 0.9), but the whole fight came out about even (0.5 FPS up, give or take 0.45, in flight 269; no difference shown in 273),
+  because the main thread is the limit elsewhere. Undecided, off. Our estimate: it pays once the main thread is 4 to 6 ms shorter. With the second stage always awake it is a dead end.
 
 ## A. The job waits: 11 ms a frame
 
 ### A1. Cheaper animation jobs
-- **Corrected after flight 210.** This lead used to say that the jobs at the end of each batch are too long, so shorter ones would help.
-  We flew jobs of 6 soldiers against 12. The jobs got a third shorter, and the time spent waiting for the last running jobs fell from
-  5.3 to 3.5 ms a frame. But the time with jobs still queued grew from 1.1 to 3.0 ms. The wait itself hardly moved.
-- **Saw:** a full trace of single frames says why. The soldiers' jobs take 4.70 ms from first to last. The same work spread
+- **Saw:** a full trace of single frames (flight 210): the soldiers' jobs take 4.70 ms from first to last. The same work spread
   perfectly over all eight runners would take 4.05. So better scheduling can win 0.65 ms at most. The rest is work.
-- **First step:** make the animation job itself cheaper. Its two hottest inner loops are already hand-written; profile what is left.
-- **Dead if:** what is left is as flat as the main thread.
+- **State:** the sampler and the blend, quaternion and matrix functions are hand-written now and exact (in 0.1.14). A job got shorter, no FPS that shows: +0.6, give or take 0.3, for the blend part over two flights.
+- **What is left:** cold code and cold data, with no hot loop to rewrite (see the dead ends).
 
 ### A2. A cheaper drain
 - **Saw:** flight 209 split the whole wait three ways. Of about 4 ms a frame, 2.2 to 2.4 pass with jobs still to take and
@@ -97,17 +136,13 @@ Two pieces of work, in this order. Each goes into this port only in a form that 
 - **Dead if:** the army and cloth jobs have no waste left to cut without changing their results.
 
 ### A3. Start job lists earlier in the frame
+- **Partly done in 0.1.14:** the wait for the soldiers moved later and the helpers start early. What is left is handing the lists in earlier.
 - **Saw:** the workers are asleep for more than a third of the frame, yet usually all busy when the main thread starts to wait.
 - **First step:** trace a few frames: every job handed in, taken and finished, and every wait. Does the game hand in a
   batch, wait, then hand in the next?
 - **Dead if:** the data a list reads is written right before the list is handed in.
 - **Risk:** high. This reorders the game's own update, so it needs proof that the inputs are already final.
 - **Guess:** the highest ceiling here, with low odds.
-
-### A4. Let helper threads work ahead
-- **Flown, flight 211.** Helpers may take animation jobs beyond the ones the main thread waits for, and the main thread may take any job of
-  the group it is waiting through. The list wait got 0.30 and 0.42 ms shorter, give or take 0.14 each. No FPS gain that shows.
-- What is left here is the 0.65 ms of A1.
 
 ### A5. Which jobs share a core?
 - **Saw:** an animation job takes 562 microseconds alone and 689 to 720 when the other half of its core is also
@@ -144,10 +179,8 @@ This limits the frame only in some seconds of barrel fights, and in a few other 
   equal. The vertex constants never were.
 - **First step:** log how many bytes this copies on the PS5. That is the ceiling, and we do not have it.
 
-### B4. Geometry that changes every frame
-- **Saw:** 1.8 ms hashing geometry and 1.2 ms looking up its memory ranges. Most of what is still hashed really does
-  change each frame, so the hash only confirms it.
-- **First step:** count how much of it changed in every one of the last 60 frames, and upload that without a hash.
+### B4. Equal draws as one
+Tried on the PC, slower: moved to [the dead ends](PERFORMANCE_DEAD_ENDS.md). The PS5 is untested.
 
 ### B5. Compile hitches at the start of a fight
 - **Saw:** the prologue battle built 127 pipelines in its first two seconds, with readings of 3 to 18 FPS. Translated
@@ -170,27 +203,15 @@ Worth +0.2 to +0.4 FPS each at best (guess). Bundle them.
 ## D. Physics, late in long fights
 
 - **Saw:** near the end of 5-1 a siege engine pushes through the field of wreckage. The physics step on the main thread
-  grows from 2.0 to 8.0 ms: collision work from 0.15 to 3.6 ms, and the job queue with its wait from 0.7 to 3.6.
-- **How much it varies:** the main thread's physics wait after the first 200 seconds was 1.5 to 3.1 ms a frame over seven fights of
-  flights 208 to 214b (flight 215 was inside that range). That decides most of the difference between two fights.
-- **D1. The main thread's own collision work.** Mapped in flight 213: 2.3 ms a frame late in the fight, about 11 jobs a step against 2 early.
-  It is flat: convex pairs 0.78 ms, the walk over child pairs 0.41, compound shapes 0.35, ground mesh 0.51. Our own helpers are only 0.15 of it.
-  Guess: code 1.5 times as fast would save 0.4 ms a step. It needs a compare mode for main-thread code first.
-- **D2. The same collision job takes 0.22 ms on the main thread and about 1 ms on an emulated SPU.** About a third of it is our
-  runtime (calls between routines, transfers), a tenth is waiting, the rest is translated code. That code is flat: the largest real
-  routine has 3%, so one hand-written kernel would gain little.
-  1.5 times as fast there would save up to 0.8 ms a step (model, not a forecast). The generated native trees we have are not the way: they lost
-  on the PS5 (see the dead ends) and were 10 to 14% slower on the PC on December 23.
-- **D3. The solver's jobs run one after another.** Late in 5-1 five threads stand by while one works, 1.3 to 1.6 ms a step in flights 214 and
-  214b (0.1 in flight 213, none early in a fight). It is Havok's own rule, so the PS3 does it too: a batch must end before the next is handed
-  out. More threads cannot help, only faster solver code, and that is flat too. Our trace counts some working threads as idle, so take
-  the milliseconds as rough.
-- **D4. Collision tasks start late (new, flight 215).** Physics has five SPU places. When the collision phase begins, two to four of
-  them are still held by solver tasks, which leave one after another, about 0.17 ms apart. 367 of 369 collision tasks started at the
-  moment one left. Guess: 0.2 to 0.35 ms a step late in the fight. First step: find out if a leaving task still does real work in that
-  time, or if it is our cost of ending one task and starting the next.
-- In flight 212, the longest fight so far, the main thread's wait for physics grew from 4 to 67 ms a second between the start and the end.
-- Extra physics helper threads are a dead end (flight 199). The time moved into the wait.
+  grows from 1.5 to 7.6 ms (flight 240). How much it grows differs from fight to fight and decides most of the difference between two of them.
+- **What the late step is** (flight 224): first the solver, 4.3 ms, then collisions, 3.0 ms. In the solver part the wreckage pile goes from task to task in about 16 pieces,
+  and **one task is computing for 2.65 ms while the others wait**. That is Havok's own order, so the PS3 does it too. More threads or processors cannot shorten it.
+- **D1. The routines in that relay, written by hand.** The only lead that touches the 2.65 ms. About half of it is Havok's own code, the rest is our runtime. Guess: 0.6 ms if that code ran twice
+  as fast. First step: count which routines are in the relay. They are many and none is hot, so this is large work with low odds.
+- **D2. Our own runtime around it:** the hook in front of each call, the call dispatch, thread-local lookups. Measured at 1.4 to 1.7 ms of thread time a frame, spread over the tasks. Guess:
+  0.2 to 0.4 ms of the step, exact and small to build.
+- **D3. The main thread's own collision work:** 2.3 ms a frame late in the fight, flat. Part of it is among the 362 rewritten functions; the rest is worth under 0.1 ms.
+- Waiting asleep, waiting jobs pushed aside, more helper threads and machine-made native code are all dead ends: see there.
 
 ## E. The audio core
 
@@ -206,13 +227,16 @@ mixer first gets much cheaper. Measure its longest block against its deadline fi
 
 ## G. Long-term
 
-All of Havok (the physics engine) native, and more work on the GPU. These are big reworks, and each needs its own way to
-prove the results are the same.
+More work on the GPU, and Havok's hot routines by hand. These are big reworks, and each needs its own way to prove the results are the same.
+
+- **Cloth on the GPU.** About 11 ms of CPU time a frame, spread over several threads. Guess: 1 to 2 ms of the frame. It belongs in this port only if it is bit-identical, and it might be:
+  in a test on the PS5 the GPU's add and multiply gave the CPU's result to the last bit in 262,144 cases. Divide, square root and fused multiply-add did not, so a solver has to do
+  without them. The main thread needs one box around each flag back in the same frame. Not built.
 
 **The GPU has plenty of room.** Measured in 5-1 on the PS5 (flight 218, GPU time stamps): 1.9 to 2.0 ms a frame, about 5% busy. The
 render thread needs about 29 ms of CPU time for the same frame. So drawing less, or at a lower resolution, gains nothing here.
 
-- **Not animation, culling or the army jobs:** the CPU needs their results in the same frame.
+- **Not animation, culling or the army jobs:** the CPU needs their results in the same frame. Inexact forms are in the [remaster ideas](REMASTER_IDEAS.md).
 - Skinning of single vertices already runs on the GPU.
 
 ## How to bring a lead home

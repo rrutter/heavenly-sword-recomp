@@ -1,4 +1,4 @@
-# List Russ's recorded PC sessions (play.ps1 records every one into run\mimic\).
+# List the recorded PC sessions (play.ps1 records every one into run\mimic\).
 # Replay one: scripts\run.ps1 -Name x -Build build_vk -Mimic <name> -Seconds N -Every S -Merged
 # Name one:   scripts\mimic.ps1 -Rename 20261203-210000 -To 1-1-full-clear
 param([string]$Rename = "", [string]$To = "")

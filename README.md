@@ -1,8 +1,7 @@
 # hs-recomp
 
-A native port of the PlayStation 3 game *Heavenly Sword* (US disc BCUS98132, European disc BCES00078,
-Asia/Korea disc BCAS20016 or Japanese disc BCJS30016, version 1.00) to Windows, Linux and a jailbroken PS5, made by
-static recompilation.
+A native port of the PlayStation 3 game *Heavenly Sword* to Windows, Linux and a jailbroken PS5, made by static
+recompilation. It works with your own disc, version 1.00, from [the US, Europe, Asia, Korea or Japan](#discs).
 
 > **This repository contains no game code, game data, firmware or keys.** You need your own
 > copy of the game. The build turns your copy into a native program on your own machine, and
@@ -11,17 +10,12 @@ static recompilation.
 > A fan project. Not affiliated with, endorsed by or connected to Sony Interactive
 > Entertainment or Ninja Theory. *Heavenly Sword* is a trademark of its owner.
 
-**Graphics: Vulkan, not DirectX.** On Windows and Linux the game draws through Vulkan (any
-recent NVIDIA, AMD or Intel driver), and on the PS5 through Vulkan too, using RADV, Mesa's
-open-source Vulkan driver built for the console. (An early Direct3D 12 renderer from the
-project's first days was removed in builder 0.1.7; the game never used it.)
-
 ## What it is
 
 The game's PowerPC (PPU) and SPU programs are translated to C ahead of time and compiled for
 the target machine. The PS3 system libraries, the SPU job system and the RSX graphics chip are
 re-created on top of [ps3recomp](https://github.com/sp00nznet/ps3recomp) (MIT), with a Vulkan
-renderer. The goal is the original game, unchanged, only smoother: speed changes are checked
+renderer on every system. The goal is the original game, unchanged, only smoother: speed changes are checked
 bit for bit against the original code path before they are switched on.
 
 Status: finished start to finish on the PS5. The Windows version is the same game code and is
@@ -29,38 +23,40 @@ tested level by level, but nobody has played it through to the end yet.
 
 ## Performance
 
-Frames per second in play, the PS5 and Windows versions against the game on a real PS3:
+Frames per second in play, against the game on a real PS3. Every figure counts the game's own frames.
 
 | Level | Average | Worst 30 s | Real PS3 average | Real PS3 worst 30 s |
 | --- | --- | --- | --- | --- |
 | **PS5** | | | | |
-| Prologue, army battle | 34.0 | 33.8 | 21.0 | 21.0 |
-| 1-3 Dawn Siege | 33.1 | 32.1 | 20.7 | 19.9 |
-| 1-4 The Escape | 47.8 | 44.8 | 28.8 | 24.3 |
-| 2-2, the big fight | 42.8 | 36.8 | 26.2 | 24.2 |
-| 2-4 Flying Fox | 43.0 | 32.2 | 28.5 | 24.4 |
-| 2-10 Shen's escape | 40.1 | 35.2 | 26.8 | 24.2 |
-| 5-1 Bohan's Army, cannon battle | 31.2 | 28.3 | 19.3 | 16.8 |
-| Final boss, first part | 34.5 | 32.1 | 25.8 | 21.8 |
-| Final boss, middle part | 60 | 59.8 | 24.2 | 20.3 |
-| Final boss, last part | 33.0 | 28.9 | 24.9 | 21.5 |
-| **Windows PC** (Ryzen 9 9950X, RTX 5090) | | | | |
-| Prologue, army battle | 59.8 | 59.8 | 21.0 | 21.0 |
+| Prologue, army battle | 34.8 | 34.4 | 21.0 | 21.0 |
+| 1-3 Dawn Siege | 37.1 | 35.9 | 20.7 | 19.9 |
+| 1-4 The Escape | 49.9 | 47.3 | 27.7 | 24.2 |
+| 2-2, the big fight | 43.1 | 39.3 | 26.2 | 24.2 |
+| 2-4 Flying Fox | 43.0 | 34.3 | 28.5 | 24.4 |
+| 2-10 Shen's escape | 43.8 | 39.5 | 26.8 | 24.2 |
+| 5-1 Bohan's Army, cannon battle | 32.2 | 28.5 | 19.3 | 16.8 |
+| Final boss, middle part | 59.9 | 59.8 | 24.2 | 20.3 |
+| Final boss, last part | 38.0 | 33.4 | 24.9 | 21.5 |
+| **Average laptop**, Windows | | | | |
+| 2-2, the big fight | 35.8 | 29.9 | 26.2 | 24.2 |
+| 5-1 Bohan's Army, cannon battle | 25.4 | 23.7 | 19.3 | 16.8 |
+| **Old desktop**, Windows | | | | |
+| 2-2, the big fight | 31.3 | 28.0 | 26.2 | 24.2 |
+| 5-1 Bohan's Army, cannon battle | 20.5 | 19.4 | 19.3 | 16.8 |
 
-The PS5 figures are played by hand on the 0.1.13 program (24 December 2026). Expect a
-frame or so of difference from run to run. The Windows row is a scripted run. The game on the PS3 limits itself to 30 in play; the PS5 and Windows
-versions go up to 60, the most the game is made to show. The PS3 is a real console with the disc
-version 1.00 and a small frame logger.
+The PS5 figures are 0.1.14 with the US disc, one play of each level by hand on 28 December 2026.
+The European, Asian and Japanese editions were each started on the PS5 and played through the prologue battle; the full set of levels was measured on the US disc only.
+The 1-4 figures, on both consoles, are the first 158 seconds of play.
+The average laptop is a 2019 MacBook Pro running Windows (Intel Core i7-9750H, Radeon Pro 5500M).
+The old desktop has an Intel Core i7-4790 from 2014, the oldest kind of processor the game runs on, with a
+much newer graphics card (GeForce RTX 3090).
+Each PC replays the recorded button presses in real time, so the fights are alike but not identical.
+The PC figures cover seconds 10 to 240 of the 5-1 battle and seconds 30 to 185 of the 2-2 fight, three to five runs each. The
+2-2 runs came out up to 6 frames a second apart, because no two fights are alike.
+The game on the PS3 limits itself to 30 in play; this port goes up to 60, the most the game is made to show.
+The PS3 is a real console with the disc version 1.00 and a small frame logger.
 
 Loading from the title screen to the menu takes 3.7 seconds on the PS5 and about 14 to 16 on the PS3.
-
-On Windows (Ryzen 9 9950X, RTX 5090) the game holds a steady 60, the most it is made to show.
-With that limit lifted for a test, and **without frame generation**, the same PC averaged about
-120 FPS in the 1-1 and 2-2 fights (Russ's recorded play, replayed), with stretches of 130 to 145.
-
-Chasing a bigger number? Add `moarframes=true` (see [Meme mode](#meme-mode)): the counter reads
-about 3,150 FPS on that PC in chapter 2-2. The game itself still runs at 60 to 70; the rest are
-blended frames, for fun.
 
 Want to help make it faster? [Performance leads](docs/PERFORMANCE_LEADS.md) lists the ideas that are
 still open, and [performance dead ends](docs/PERFORMANCE_DEAD_ENDS.md) the ones that did not work.
@@ -85,58 +81,71 @@ the game.
   in the original game (a soldier running in place on a cliff in 1-4, a scenery jump while walking
   there, wreckage and fires staying on the battlefield in 5-1), and stays as it is.
 
-Known: the heaviest fights on the PS5 still drop below 30, and short sound dropouts can happen there.
+Known: the heaviest fights on the PS5 still drop below 30.
 
 ## What you need
 
-- **Your own copy of the game**: the US disc BCUS98132, the European disc BCES00078, the Asia/Korea disc
-  BCAS20016 or the Japanese disc BCJS30016, version 1.00 (the European game has a choice of 11 languages, the
-  Asia/Korea one English, Korean and Traditional or Simplified Chinese, the Japanese one English or Japanese, with
-  Japanese voices and Japanese cutscenes), as a folder (PS3_GAME inside), a
-  decrypted .iso, or an encrypted .iso with its `.dkey` file next to it (same name). The builder
-  checks it against known copies (hashes only) and stops on any other version or a modified copy.
-  **Version 1.10 (the update) is not supported and won't be.** A copy with the 1.10 update's
-  EBOOT is refused: copy the disc again, without the update. The Korean disc is the Asian
-  game: its box and disc say BCKS10010, but the game on it identifies itself as BCAS20016, so the builder treats
-  it as the Asian edition.
-- **A 64-bit PC**: Windows 10 or 11, or Linux on x86-64, about 30 GB free, 8 GB of memory or
-  more, and a graphics card with Vulkan and 2 GB of graphics memory (the game uses about 0.7 GB;
-  an RTX 5090 runs it at about 13% load). The processor does most of the work. The processor
-  needs FMA3: Intel Core 4th gen (Haswell) or newer, or any AMD Ryzen.
+- **Your own copy of the game**, one of the discs below, as a folder (PS3_GAME inside), a decrypted .iso, or an
+  encrypted .iso with its `.dkey` file next to it (same name). The builder checks it against known copies (hashes
+  only) and stops on any other version or a modified copy.
+- **Windows 10 or 11, or Linux, 64-bit**, with about 30 GB free and 8 GB of memory or more.
+- **A processor with FMA3**: Intel Core 4th generation (Haswell, 2013) or newer, or any AMD Ryzen. Intel's 3rd
+  generation and older cannot run it, nor can many Pentium and Celeron models, even newer ones. The processor does
+  most of the work.
+- **A graphics card with a Vulkan driver** and 2 GB of graphics memory (the game uses about 0.7 GB). Any NVIDIA, AMD
+  or Intel card with a current driver should do.
 - **No internet connection during the build.** Nothing is downloaded while building: every
   tool and library comes with the builder (or, for the source route below, you install it
   yourself first).
+
+### Discs
+
+| Disc | Number |
+| --- | --- |
+| US | BCUS98132 |
+| Europe | BCES00078 |
+| Asia, and Korea | BCAS20016 |
+| Japan | BCJS30016 |
+
+All of them in **version 1.00**, the game as it is on the disc.
+
+- **The Korean disc is the Asian one.** Its box and disc say BCKS10010, but the game on it calls itself BCAS20016,
+  and the builder treats it as that.
+- **The 1.10 update is not supported and won't be.** A copy with the update's program is refused: copy the disc
+  again, without the update.
 
 ## The SPU programs
 
 The PS3's Cell processor gives a game six SPUs, small vector processors that do much of its heavy
 lifting. Heavenly Sword runs 16 programs on them. All 16 are translated to C like the rest of the
-game; on the PS5, 11 of them also run partly or wholly as **native code**, rewritten for the
-host CPU by hand or as call trees generated from the SPU code and checked against it.
+game. Many also run partly or wholly as **native code**, rewritten for the host CPU by hand or as call trees
+generated from the SPU code and checked against it: 11 of them on the PS5, 7 on Windows and Linux.
 
-| SPU program | What it does | On the PS5 |
-| --- | --- | --- |
-| Job manager | hands the jobs below to the SPUs | native (on every system) |
-| Skinning | the bone matrices every skinned model is drawn with | native, by hand |
-| Visibility culling | which objects the camera and the shadow maps can see | native, with a hand-written kernel |
-| Cloth | flags and banners in the wind | native, eight links at a time |
-| Blend shapes | facial animation | native |
-| Character animation | animation trees into joint positions | mostly native |
-| Sound mixer (FMOD) | mixes every sound, decodes MPEG and ADPCM audio | the busiest parts native |
-| Havok collision detection | which bodies touch | partly native (582 call trees between the two) |
-| Havok solver | constraints, velocities, motion | partly native |
-| Army, second job | moves each battalion's soldiers | translated, hottest loops by hand |
-| Army, third job | the frame's soldier list | translated, its sort by hand |
-| Army, first job | hands out the other army jobs | translated |
-| Batch renderer | draw commands for the army | translated |
-| SPU renderer | draw commands for the scene | translated |
-| Hair and chains | Nariko's hair, sleeves, tassels | translated |
-| Water | waves and buoys | translated |
+| SPU program | What it does | On the PS5 | On Windows and Linux |
+| --- | --- | --- | --- |
+| Job manager | hands the jobs below to the SPUs | native | native |
+| Skinning | the bone matrices every skinned model is drawn with | native, by hand | native, by hand |
+| Visibility culling | which objects the camera and the shadow maps can see | native, with a hand-written kernel | native, with a hand-written kernel |
+| Cloth | flags and banners in the wind | native, eight links at a time | native, eight links at a time |
+| Blend shapes | facial animation | native | native |
+| Character animation | animation trees into joint positions | mostly native | mostly native |
+| Sound mixer (FMOD) | mixes every sound, decodes MPEG and ADPCM audio | the busiest parts native | the busiest parts native |
+| Havok collision detection | which bodies touch | partly native (582 call trees between the two) | translated |
+| Havok solver | constraints, velocities, motion | partly native | translated |
+| Army, second job | moves each battalion's soldiers | translated, hottest loops by hand | translated |
+| Army, third job | the frame's soldier list | translated, its sort by hand | translated |
+| Army, first job | hands out the other army jobs | translated | translated |
+| Batch renderer | draw commands for the army | translated | translated |
+| SPU renderer | draw commands for the scene | translated | translated |
+| Hair and chains | Nariko's hair, sleeves, tassels | translated | translated |
+| Water | waves and buoys | translated | translated |
 
 Every native part keeps the translated code beside it: a switch runs the original instead,
 and a check mode runs both and compares the results bit for bit (memory, registers and
-transfers). That is how each one was proven before it was switched on. On Windows and Linux
-the translated code alone holds 60 FPS, so there only the job manager runs natively.
+transfers). That is how each one was proven before it was switched on.
+
+New in 0.1.14, on the PS5 only: 362 of the busiest functions of the game's main program run as native code too,
+made from the translated ones and compared with them. Further gains for Windows and Linux, native main among them, are planned for 0.2.0.
 
 ## Controllers
 
@@ -152,6 +161,15 @@ PS5 DualSense.
 A controller with a motion sensor (DualSense, DualShock 4, the PS5) keeps the real motion aiming, and its left stick is never used for it.
 
 There is no rumble: the disc's version 1.00 has none (the PS3's update 1.10 added it).
+
+## Playing
+
+- On Windows and Linux the game starts in fullscreen. **F11** or **Alt+Enter** switches to a window and back. To start in
+  a window every time, put `PS3RECOMP_FULLSCREEN=0` in `hs-env.txt`, in the folder the game was installed to.
+- `HS_SHOW_FPS=1` in the same file shows the frame rate.
+- Start the game with the launcher the builder makes. Third-party launcher support won't be added here; forks are welcome to add it.
+
+### Keyboard
 
 With no controller found, the keyboard works as a stand-in on the PC (it is also the quick test when the game
 seems to wait at the title screen: press Enter for Start): arrow keys to move, Z / X / A / S for
@@ -170,6 +188,21 @@ thousands a second on a fast machine. The extra frames are blends of the two lat
 so expect ghosting; the game itself still runs at its own speed. PC only (the PS5 version doesn't
 have it). The Linux version shares the code but it is untested there. To go back, delete the
 line (or put the `#` back).
+
+## Building for a jailbroken PS5
+
+The builder runs on a Windows or Linux PC; the next two sections say how to start it. To make the PS5 version,
+choose **A jailbroken PS5** on its first page. It makes a homebrew title folder, `PPSA99202`, with the game inside; copy it to an exFAT USB drive
+as `homebrew/PPSA99202` and start it from your homebrew launcher. Leave at least 4 GB free on the
+drive besides it: at the first start the game installs about 2 GB of its own data, as on the PS3. The parts for it come with the
+builder (`tools/ps5-kit`: the PS5 payload SDK, PS5 Vulkan/RADV and the title template, each with
+its source and licence in `SOURCES.txt`). On Windows the PS5 compiler (LLVM 20) comes with it
+too; on Linux install LLVM 20 (`sudo apt install clang-20 lld-20 llvm-20` on Debian and Ubuntu).
+The PS5 build takes much longer than the PC one, about 1.5 hours on a recent 8-core PC.
+All four editions use the same title folder, so a drive holds one of them at a time.
+
+If the PS5 says **CE-105773-3** when you start the game, the jailbreak was most likely lost when
+the PS5 went into rest mode: restart the PS5 fully and run the jailbreak again.
 
 ## Building (one-zip builder, Windows)
 
@@ -214,24 +247,15 @@ The rest comes in the bundle: the SDL2 and Vulkan headers, glslang built for Lin
 your system's SDL2 library and Vulkan driver (Mesa's RADV for AMD, NVIDIA's own, Intel's ANV).
 Then the same page opens in your browser as on Windows, and **play.sh** in the install folder
 starts the game. So far it has only been tested on Ubuntu 24.04 with clang 20, inside Windows
-(WSL) and with software graphics, not yet on a real Linux PC: bug reports are welcome. A Steam
-Deck has no compiler; building on a PC and copying the install folder over may work, but nobody
+(WSL) and with software graphics. One player has built and started it on their own Linux PC; more reports are welcome.
+A Steam Deck has no compiler; building on a PC and copying the install folder over may work, but nobody
 has tried it yet.
 
-## Building for a jailbroken PS5
+## Something wrong?
 
-The builder can make the PS5 version instead: choose **A jailbroken PS5** on its first page. It
-makes a homebrew title folder, `PPSA99202`, with the game inside; copy it to an exFAT USB drive
-as `homebrew/PPSA99202` and start it from your homebrew launcher. Leave at least 4 GB free on the
-drive besides it: at the first start the game installs about 2 GB of its own data, as on the PS3. The parts for it come with the
-builder (`tools/ps5-kit`: the PS5 payload SDK, PS5 Vulkan/RADV and the title template, each with
-its source and licence in `SOURCES.txt`). On Windows the PS5 compiler (LLVM 20) comes with it
-too; on Linux install LLVM 20 (`sudo apt install clang-20 lld-20 llvm-20` on Debian and Ubuntu).
-The PS5 build takes much longer than the PC one, about 1.5 hours on a recent 8-core PC.
-All four editions use the same title folder, so a drive holds one of them at a time.
-
-If the PS5 says **CE-105773-3** when you start the game, the jailbreak was most likely lost when
-the PS5 went into rest mode: restart the PS5 fully and run the jailbreak again.
+Open an [issue](https://github.com/rrutter/heavenly-sword-recomp/issues). Say which disc you have, your processor and
+graphics card, and where in the game it happened. If the game misbehaves, attach `play/play.log` from the folder it was
+installed to; if the build stopped, use the builder's **Copy details**. A log can show folder names from your PC, so look it over first.
 
 ## Building from source
 

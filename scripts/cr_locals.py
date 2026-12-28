@@ -104,7 +104,7 @@ def transform(text):
 def main():
     check = '--check' in sys.argv
     for p in [a for a in sys.argv[1:] if not a.startswith('--')]:
-        raw = open(p, newline='').read()
+        raw = open(p, newline='', encoding="utf-8").read()
         nl = '\r\n' if '\r\n' in raw else '\n'
         t = raw.replace('\r\n', '\n')
         if 'PPU_CR_LOAD' in t:
@@ -113,6 +113,6 @@ def main():
         left = sum(1 for _ in CR.finditer(res.split(MACROS)[-1])) if MACROS in res else -1
         print('%s: %d functions, %d use CR, ctx->cr left in bodies: %d' % (p, funcs, changed, left))
         if not check:
-            open(p, 'w', newline='').write(res.replace('\n', nl))
+            open(p, 'w', newline='', encoding="utf-8").write(res.replace('\n', nl))
 
 main()

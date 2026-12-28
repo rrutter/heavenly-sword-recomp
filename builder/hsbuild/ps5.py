@@ -88,18 +88,31 @@ def _fwd(p):
     return p.replace("\\", "/")
 
 
+def path_map(ps5dir, repo):
+    """Fixed names for the three folders of a build, so that where the player unpacked it is not in the program: the
+    same source gives the same eboot.bin in any folder. The innermost folder comes last (the compiler takes the last match)."""
+    dirs = sorted({(ps5dir, "/hs/work"), (repo, "/hs/src"), (REPO, "/hs/src"), (kit_dir(), "/hs/kit")}, key=lambda x: len(_fwd(x[0])))
+    return " ".join('"-ffile-prefix-map=%s=%s"' % (_fwd(os.path.abspath(d)), n) for d, n in dirs)
+
+
 def port_args(lifter, vd, bdir):
     kit = kit_dir()
     args = ["-S", _fwd(os.path.join(lifter.repo, "port")), "-B", _fwd(bdir), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_TOOLCHAIN_FILE=" + _toolchain(),
-            "-DPS3RECOMP_DIR=" + _fwd(lifter.sdk), "-DRECOMP_DIR=" + _fwd(lifter.rec),
+            "-DPS3RECOMP_DIR=" + _fwd(lifter.sdk), "-DRECOMP_DIR=" + _fwd(lifter.nat if lifter.native_ok() else lifter.rec),
             "-DHS_SPU_EXTRA_DIR=" + _fwd(lifter.extra), "-DPORT_SPU_INPUTS=" + _fwd(lifter.elf),
             "-DPORT_EXTENSIONS=" + _fwd(os.path.join(lifter.repo, "port", "cmake", "hs_spu_extra.cmake")),
             "-DPS3RECOMP_VULKAN_INCLUDE_DIR=" + _fwd(os.path.join(kit, "radv", "include")),
             "-DPS3RECOMP_GLSLANG_ROOT=" + _fwd(os.path.join(kit, "glslang")),
             "-DPython3_EXECUTABLE=" + _fwd(lifter.py)]           # the builder's own Python (none may be installed)
     for k, v in list(PLATFORM.items()) + list(vd["ps5"]["cmake"].items()):
-        args.append("-D%s=%s" % (k, v.replace("${REPO}", _fwd(lifter.repo))))
+        v = v.replace("${REPO}", _fwd(lifter.repo))
+        if k == "PORT_RECOMP_OPT" and lifter.native_ok():      # native main: its way in, before the lifted code of every file
+            v += ' -include "%s/port/ext/hs_pn.h"' % _fwd(lifter.repo)
+        if k in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+            v += " " + path_map(os.path.dirname(bdir), lifter.repo)
+        args.append("-D%s=%s" % (k, v))
+    args.append("-DHS_PN_LAB=OFF")                             # no lab tools in a player's program
     return args
 
 
@@ -135,11 +148,15 @@ def build_title(lifter, vd, ps5dir, jobs=None):
     if "hs/hs.cmake" not in cml:
         raise RuntimeError("the PS5 title template does not include hs/hs.cmake")
     env = _env()
+    from . import __version__
+    stamp = os.environ.get("HSBUILD_STAMP") or "builder " + __version__      # the log's first line (a lab build: its date)
+    maps = path_map(ps5dir, lifter.repo)
     bdir = os.path.join(ps5dir, "title")
     if os.path.isdir(bdir):
         shutil.rmtree(bdir)
     lifter.run(_cmake(env), "-S", _fwd(os.path.join(title, "ps5")), "-B", _fwd(bdir), "-G", "Ninja",
                "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TOOLCHAIN_FILE=" + _toolchain(),
+               "-DCMAKE_C_FLAGS=" + maps, "-DCMAKE_CXX_FLAGS=" + maps, "-DHS_BUILD_STAMP=" + stamp,
                "-DCMAKE_PROJECT_INCLUDE=" + _fwd(os.path.join(REPO, "builder", "ps5", "hs-title-inputs.cmake")),
                "-DPS5_VULKAN_DIR=" + _fwd(os.path.join(kit, "pv")), env=env, script=False)
     lifter.run(_cmake(env), "--build", bdir, "--target", "samples", "--", "-j", str(jobs or cc.default_jobs()),
@@ -206,11 +223,11 @@ def install(app, elf, src, files, dest, progress=None, env_text=None):
         from . import ps5art
         ps5art.make(pic1, os.path.join(out, "sce_sys"))
     if not os.path.isfile(os.path.join(out, "hs-env.txt")):
-        with open(os.path.join(out, "hs-env.txt"), "w", newline="\n") as f:
+        with open(os.path.join(out, "hs-env.txt"), "w", newline="\n", encoding="utf-8") as f:
             f.write(env_text or ENV_TEMPLATE)
     from . import __version__
-    with open(os.path.join(out, "hs-builder.txt"), "w", newline="\n") as f:      # for bug reports: what made this folder
+    with open(os.path.join(out, "hs-builder.txt"), "w", newline="\n", encoding="utf-8") as f:      # for bug reports: what made this folder
         f.write("Heavenly Sword Builder %s\n" % __version__)
-    with open(os.path.join(dest, "README-PS5.txt"), "w", newline="\r\n" if os.name == "nt" else "\n") as f:
+    with open(os.path.join(dest, "README-PS5.txt"), "w", newline="\r\n" if os.name == "nt" else "\n", encoding="utf-8") as f:
         f.write(README)
     return out

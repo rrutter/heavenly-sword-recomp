@@ -41,7 +41,7 @@ def run(cmd, **kw):
 
 
 def nm(clang, args):
-    return subprocess.run([os.path.join(clang, "llvm-nm" + EXE)] + args, capture_output=True, text=True).stdout
+    return subprocess.run([os.path.join(clang, "llvm-nm" + EXE)] + args, capture_output=True, text=True, encoding="utf-8").stdout
 
 
 def ps5_cc(clang, sdk, args):
@@ -79,7 +79,7 @@ def radv_link_recipe(kit, clang, sdk, archive, work):
         if re.search(r" T ps5_%s$" % re.escape(n), psyms, re.M):
             flags.append("--defsym=%s=ps5_%s" % (n, n))
     m = os.path.join(work, "radv-platform-local.map")
-    with open(m, "w", newline="\n") as f:
+    with open(m, "w", newline="\n", encoding="utf-8") as f:
         f.write("{\n    local:\n")
         for fl in flags:
             if fl.startswith("--defsym="):
@@ -123,7 +123,7 @@ def main(argv=None):
     has_lc = bool(re.search(r" T ps5_localeconv$", psyms, re.M))
     if has_lc and "--defsym=localeconv=ps5_localeconv" not in flags:
         lm = os.path.join(work, "link", "localeconv-local.map")
-        open(lm, "w", newline="\n").write("{\n    local:\n        localeconv;\n};\n")
+        open(lm, "w", newline="\n", encoding="utf-8").write("{\n    local:\n        localeconv;\n};\n")
         flags += ["--defsym=localeconv=ps5_localeconv", "--version-script", lm]
 
     sos = sorted(os.path.join(sdk, "target", "lib", f) for f in os.listdir(sdk + "/target/lib") if f.endswith(".so"))
@@ -167,11 +167,11 @@ def main(argv=None):
         if os.path.isfile(s):
             shutil.copy(s, os.path.join(app, "sce_sys", asset))
     prx = kit + "/pv/runtime/libc.prx"
-    want = open(prx + ".sha256").read().split()[0]
+    want = open(prx + ".sha256", encoding="utf-8").read().split()[0]
     if hashlib.sha256(open(prx, "rb").read()).hexdigest() != want:
         raise SystemExit("libc.prx does not match libc.prx.sha256")
     shutil.copy(prx, os.path.join(app, "sce_module", "libc.prx"))
-    samples = [s for s in open(os.path.join(work, "samples.txt")).read().strip().split(";") if s]
+    samples = [s for s in open(os.path.join(work, "samples.txt"), encoding="utf-8").read().strip().split(";") if s]
     shd = os.path.join(app, "shaders", "glsl")
     shutil.rmtree(shd, ignore_errors=True)
     os.makedirs(shd)
