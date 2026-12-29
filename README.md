@@ -67,9 +67,11 @@ the game.
 
 - **Finished once, on the PS5**: the final boss fell on 13 December 2026, in a game played from
   the start on this version.
-- **Eight levels on the PC for each speed change**: 1-1, the prologue battle, 1-3, 1-4, the 2-2
-  map, the Roach fight, Flying Fox and the first Raven King battle run unattended, most of them replaying recorded play. A
-  change is kept only if they run their full length with no crash and no difference.
+- **Seven levels on the PC before a release with speed changes**: the prologue battle, 1-1, the
+  opening of 1-3, a fight in 2-2, the Roach level, the Flying Fox boss fight in chapter 4 and the
+  last part of the Raven King battle run unattended. The 2-2 fight replays recorded play; in most
+  of the others nobody is at the controller. The release goes out only if none of them crashes or
+  shows a difference.
 - **Checked against the original code**: the fast hand-written parts have a mode that runs the
   game's own code beside them and compares the results bit for bit. Before they were switched on,
   the checks ran over millions of calls without a difference (for example 2.5 million cloth flags
