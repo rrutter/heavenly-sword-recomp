@@ -105,8 +105,8 @@ Known: the heaviest fights on the PS5 still drop below 30.
 - **A graphics card with a Vulkan driver** and 2 GB of graphics memory (the game uses about 0.7 GB). Any NVIDIA, AMD
   or Intel card with a current driver should do.
 - **No internet connection during the build.** Nothing is downloaded while building: every
-  tool and library comes with the builder (or, for the source route below, you install it
-  yourself first).
+  tool and library comes with the builder. On Linux you install a few tools from your distribution
+  first, and for the source route below all of them.
 
 ### Discs
 
@@ -327,7 +327,7 @@ The same steps without the window: `python -I builder/hsbuild_cli.py build <your
 | `decryption/` | Submodule [hs-decrypt](https://github.com/rrutter/hs-decrypt): reads the game's encrypted program and disc images |
 | `ps3recomp/` | Submodule: our fork of [ps3recomp](https://github.com/sp00nznet/ps3recomp) (runtime, HLE libraries, Vulkan renderer) |
 | `ps5title/` | The PS5 program and its build files |
-| `docs/` | Performance: open leads and dead ends |
+| `docs/` | Performance: open leads and dead ends; remaster ideas |
 | `scripts/` | Lift, generate and build scripts, `public_export.py` and `leakscan.py` |
 
 ## Licence
