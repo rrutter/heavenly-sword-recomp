@@ -115,8 +115,10 @@
     <div class="foot">Next time, start it with "Play Heavenly Sword" in the game folder.</div>
     </div>
     <div id="readyps5" style="display:none">
-    <p>Heavenly Sword is built for the PS5. Copy the folder PPSA99202 to a USB drive (exFAT) as
-      homebrew/PPSA99202, plug the drive into your jailbroken PS5 and start it from your homebrew launcher.</p>
+    <p>Heavenly Sword is built for the PS5. Copy the folder <b class="ps5id">named after your disc</b> to a USB drive (exFAT)
+      as homebrew/<span class="ps5id">(the same name)</span>, plug the drive into your jailbroken PS5 and start it from the home screen.</p>
+    <p>It needs ShadowMount+ 1.7beta8 or newer: older versions do not show the game. If you used v0.1.x before, read the README-PS5 file
+      next to the folder first: it says how to keep your saves.</p>
     <div class="row"><button class="big" onclick="post('/api/open')">Open the game folder</button></div>
     <div class="foot">Your saves stay inside that folder on the drive. The folder holds your own game: keep it to yourself.</div>
     </div>
@@ -190,6 +192,7 @@ async function build() {
                             target: target()});
   $('readypc').style.display = target() === 'ps5' ? 'none' : '';
   $('readyps5').style.display = target() === 'ps5' ? '' : 'none';
+  if (verdict && verdict.title_id) document.querySelectorAll('.ps5id').forEach(e => { e.textContent = verdict.title_id; });
   show('build'); $('builderr').innerHTML = ''; $('retry').style.display = 'none'; $('cancel').style.display = '';
   startPolling();
 }

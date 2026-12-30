@@ -76,7 +76,7 @@ class Lifter:
         self.py = python or sys.executable
         self.log = log or Log(None)
         self.rec = os.path.join(self.work, "recompiled")
-        self.nat = os.path.join(self.work, "recompiled_native")      # the same with native main (PS5)
+        self.nat = os.path.join(self.work, "recompiled_native")      # the same with native main
         self.ana = os.path.join(self.work, "analysis")
         self.extra = os.path.join(self.work, "spu_extra")
 
@@ -116,8 +116,8 @@ class Lifter:
 
     # ---------------------------------------------------------------- PPU
     def ppu(self, vd, native=None, edition=""):
-        """native: the edition's lists (native_data): the PS5 program's main in native code, in <work>/recompiled_native. None: only the
-        lifted code (Windows, Linux)."""
+        """native: the edition's lists (native_data): main in native code, in <work>/recompiled_native. None: only the
+        lifted code (--old-memory)."""
         if os.path.isdir(self.nat):
             shutil.rmtree(self.nat)
         for d in (self.rec, self.ana):
@@ -165,7 +165,7 @@ class Lifter:
             self.note(self.nat, edition, native["count"], "hash list matched")
         if native is not None:
             self.log.info("native main: %d of %d functions, every file as listed" % (native["count"], native["count"]) if ok else
-                          "native main LEFT OUT, the PS5 program runs main as releases up to 0.1.13 did: " + why)
+                          "native main LEFT OUT, the program runs main as releases up to 0.1.13 did: " + why)
 
     def native_ok(self):
         """Did this lift end with native main? (Its last file is written only then.)"""
@@ -181,7 +181,7 @@ class Lifter:
 
     def native(self, nd, vd):
         """Native main from this lift: scripts/native/ppu_native.py writes <work>/recompiled_native. Returns "" when all is as the edition's
-        list says, else the reason, and then the folder is gone: the PS5 program is built from the lifted code, never from a mixture."""
+        list says, else the reason, and then the folder is gone: the program is built from the lifted code, never from a mixture."""
         tmp = os.path.join(self.work, "native")
         why = ""
         try:

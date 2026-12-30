@@ -71,6 +71,12 @@ static inline int hs_env_best(void (*log)(const char*))
         if (log) log("settings: HS_ANIM_SPLIT=6 (the file has an older version's 12)");
         n++;
     }
+    /* HS_LOCK_30FPS=1: 30 frames a second at most, one every 33.333 ms (cellGcmSys.c). A period of the player's own wins. */
+    const char* lock = getenv("HS_LOCK_30FPS");
+    if (lock && *lock == '1' && !getenv("GCM_FLIP_PERIOD_US")) {
+        setenv("GCM_FLIP_PERIOD_US", "33333", 1);
+        if (log) log("30 FPS lock: on, from HS_LOCK_30FPS=1 in hs-env.txt");
+    }
     line[0] = 0;
     for (size_t i = 0; i < sizeof best / sizeof best[0]; i++) {
         if (getenv(best[i][0])) continue;

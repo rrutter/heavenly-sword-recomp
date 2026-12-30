@@ -44,6 +44,7 @@ MARKER = b'PRIVATE-' + b'NEVER-EXPORT'
 #   all <regex>             looked for in every file, pictures and programs included
 #   allow <file glob> <regex>   what may stand there all the same
 #   line <file> <text>      one whole line that may stand in that one file, once
+#   warn <file glob> <regex>    a matter of style in our own prose: printed as a warning, stops nothing
 WORDS = os.path.join(REPO, 'docs', 'private_words.txt')
 
 
@@ -51,16 +52,17 @@ def private_words(pairs):
     """pairs: (name to print, path). Lines 'file:line: word' for every private word that is not allowed there."""
     if not os.path.isfile(WORDS):
         sys.exit('the list of private words is missing, nothing is exported without it')
-    text, every, allow, lines = [], [], [], []
+    text, every, allow, lines, warn = [], [], [], [], []
     for l in open(WORDS, encoding='utf-8'):
         k, _, v = l.strip().partition(' ')
         if k == 'text': text.append(re.compile(v, re.I))
         elif k == 'all': every.append(re.compile(v, re.I))
         elif k == 'allow': g, _, r = v.partition(' '); allow.append((g, re.compile(r, re.I)))
+        elif k == 'warn': g, _, r = v.partition(' '); warn.append((g, re.compile(r, re.I)))
         elif k == 'line': lines.append(tuple(v.split(' ', 1)))
         elif k and not k.startswith('#'): sys.exit('private words: a line that is not understood')
     if not text or not every: sys.exit('the list of private words is empty')
-    found = []
+    found = []; style = []
     for name, path in pairs:
         d = open(path, 'rb').read(); binary = b'\0' in d
         ok = [r for g, r in allow if fnmatch.fnmatch(name, g)]
@@ -68,9 +70,11 @@ def private_words(pairs):
         for n, l in enumerate(d.replace(b'\0', b'').decode('utf-8', 'replace').split('\n'), 1):
             if l.rstrip('\r') in once: once.remove(l.rstrip('\r')); continue
             for r in ok: l = r.sub('', l)
+            style += ['%s:%d: %s' % (name, n, l.strip()[:90]) for g, r in warn if not binary and fnmatch.fnmatch(name, g) and r.search(l)]
             for r in every + ([] if binary else text):
                 m = r.search(l)
                 if m: found.append('%s:%d: %s' % (name, n, m[0][:40])); break
+    if style: print('STYLE WARNING, nothing is stopped: %d lines to read again' % len(style)); print('\n'.join('  ' + q for q in style))
     return found
 
 

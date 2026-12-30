@@ -41,6 +41,11 @@ def cmd_scan(a, verify=False):
     return 0 if v.ok else 1
 
 
+# --old-memory: the game code's memory accesses in the form of v0.1.13. The write watch (PS3RECOMP_ENG_RANGE_WATCH_SOFT,
+# PS3RECOMP_ENG_TEX_WATCH) then cannot start: the program says so in play.log and reads everything again each frame.
+OLD_MEMORY = {"HS_STORES_REPORT": "OFF", "HS_LOADS_FRESH": "OFF"}
+
+
 def cmd_build(a):
     if a.toolchain == "auto":
         from .gui import default_toolchain
@@ -66,6 +71,12 @@ def cmd_build(a):
     copy = next(c for c in kc["copies"] if c["id"] == v.info["copy"]) if v.info.get("copy") else \
         next(c for c in kc["copies"] if c["status"] == "supported" and c["title_id"] == v.info.get("title_id"))
     vd = version_data(copy["version_data"])
+    old_memory = a.old_memory and a.target != "ps5"
+    if a.old_memory and not old_memory:
+        log.info("--old-memory is for the PC program only: ignored for the PS5")
+    if old_memory:                       # the "if the game does not start or misbehaves" build: see --old-memory
+        vd["cmake"] = dict(vd["cmake"], **OLD_MEMORY)
+        log.info("Old memory form (--old-memory): the game's memory reads and writes as in v0.1.13")
     elf = os.path.join(work, "EBOOT.elf")
     steps.run("decrypt", fingerprint(copy["id"], a.elf), lambda: make_elf(src, elf, copy["eboot_elf"]["sha256"], a.elf))
 
@@ -86,11 +97,12 @@ def cmd_build(a):
             map_fp = hashlib.sha256(f.read()).hexdigest()
         rev = fingerprint(rev, map_fp)   # every later step follows the mirror
         steps.run("mirror", fingerprint(map_fp, rev, srev), lambda: make_mirror(lifter, vd, copy["version_data"]))
-    # native main is for the PS5 (the PC programs run the lifted code as before): its lift holds the plain one too, so a PC build after it uses that
+    # native main is in the PS5 program and, switched off until HS_PN=1 in hs-env.txt, in the PC program (compile.with_native). Its lift
+    # holds the plain code too: --old-memory uses that
     nd = native_data(copy["version_data"])
     edition = copy["id"]
     fp_plain, fp_nat = fingerprint(vd["ppu"], rev, srev), fingerprint(vd["ppu"], rev, srev, nd)
-    if a.target == "ps5" and nd:
+    if nd and not old_memory:
         steps.run("lift_ppu", fp_nat, lambda: lifter.ppu(vd, nd, edition))
         if not lifter.native_ok():
             steps.clear("lift_ppu")          # left out: a later build tries again
@@ -103,10 +115,12 @@ def cmd_build(a):
     if a.target == "ps5":
         return build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev)
 
-    from .compile import build
+    from .compile import build, with_native
     bdir = os.path.join(work, "build-" + a.toolchain)
     result = {}
-    steps.run("compile", fingerprint(vd.get("cmake"), a.toolchain, a.march, rev, srev),
+    native = with_native(lifter, vd)
+    log.info("native main: in the program, off until HS_PN=1 in hs-env.txt" if native else "native main: not in this program")
+    steps.run("compile", fingerprint(vd.get("cmake"), a.toolchain, a.march, rev, srev, native, nd if native else None),
               lambda: result.update(exe=build(lifter, vd, bdir, a.toolchain, a.march, a.jobs, src, log)))
     exe = result.get("exe") or os.path.join(bdir, "MyGameRecomp.exe" if os.name == "nt" else "MyGameRecomp")
 
@@ -117,7 +131,8 @@ def cmd_build(a):
             files = src.files()
             steps.run("install_files", fingerprint(copy["id"], dest, len(files)),
                       lambda: install_game_files(src, files, dest, progress("installing")))
-        target = install_build(exe, elf, dest, os.path.join(bdir, "appicon", "app.bmp"))
+        target = install_build(exe, elf, dest, os.path.join(bdir, "appicon", "app.bmp"),
+                               "old memory form" if old_memory else "")
         log.info("installed: %s" % target)
     log.info("BUILD-DONE")
     return 0
@@ -137,16 +152,17 @@ def build_ps5(a, work, log, steps, vd, copy, src, elf, lifter, rev, srev):
     steps.run("ps5_port", port_fp, lambda: ps5.build_port(lifter, vd, ps5dir, a.jobs))
     steps.run("ps5_title", fingerprint(port_fp, "title"), lambda: ps5.build_title(lifter, vd, ps5dir, a.jobs))
     result = {}
-    steps.run("ps5_link", fingerprint(port_fp, "link"), lambda: result.update(app=ps5.link(lifter, ps5dir)))
-    app = result.get("app") or os.path.join(ps5dir, "dist", ps5.TITLE_ID)
+    steps.run("ps5_link", fingerprint(port_fp, "link"), lambda: result.update(app=ps5.link(lifter, ps5dir, copy["title_id"])))
+    app = result.get("app") or os.path.join(ps5dir, "dist", ps5.title_id(copy["title_id"]))
     if a.install:
         dest = os.path.abspath(a.install)
         files = [] if a.no_install_files else src.files()
-        out = os.path.join(dest, ps5.TITLE_ID)
+        out = os.path.join(dest, ps5.title_id(copy["title_id"]))
         steps.run("ps5_install", fingerprint(copy["id"], dest, len(files), port_fp, time.time()),
                   lambda: ps5.install(app, elf, None if a.no_install_files else src, files, dest, progress("installing"),
-                                      ps5.env_text(vd, lifter.repo)))
+                                      ps5.env_text(vd, lifter.repo), copy["title_id"], lambda s: log.info("PS5: " + s)))
         log.info("installed: %s" % out)
+        log.info("PS5: needs %s or newer; steps, also for coming from v0.1.x: README-PS5-%s.txt" % (ps5.MIN_LOADER, os.path.basename(out)))
     log.info("BUILD-DONE")
     return 0
 
@@ -176,6 +192,8 @@ def main():
                    help="pc: this computer (Windows or Linux); ps5: a jailbroken PS5 title folder")
     p.add_argument("--march", default="")
     p.add_argument("--jobs", type=int)
+    p.add_argument("--old-memory", action="store_true",
+                   help="only if the game does not start or misbehaves: builds the PC program's memory accesses as in v0.1.13 (slower)")
     p.add_argument("--no-install-files", action="store_true")
     a = ap.parse_args()
     if a.cmd == "scan":

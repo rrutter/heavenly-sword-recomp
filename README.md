@@ -38,8 +38,13 @@ Frames per second in play, against the game on a real PS3. Every figure counts t
 | Final boss, middle part | 59.9 | 59.8 | 24.2 | 20.3 |
 | Final boss, last part | 38.0 | 33.4 | 24.9 | 21.5 |
 | **Average laptop**, Windows | | | | |
-| 2-2, the big fight | 35.8 | 29.9 | 26.2 | 24.2 |
-| 5-1 Bohan's Army, cannon battle | 25.4 | 23.7 | 19.3 | 16.8 |
+| Prologue, army battle | 33.5 | 33.2 | 21.0 | 21.0 |
+| 2-2, the big fight | 37.7 | 33.4 | 26.2 | 24.2 |
+| 5-1 Bohan's Army, cannon battle | 27.0 | 25.0 | 19.3 | 16.8 |
+| **Old laptop**, Windows, rough figures | | | | |
+| Prologue, army battle | 17.0 | 16.3 | 21.0 | 21.0 |
+| 2-2, the big fight | 24.7 | 21.9 | 26.2 | 24.2 |
+| 5-1 Bohan's Army, cannon battle | 16.4 | 15.1 | 19.3 | 16.8 |
 | **Old desktop**, Windows | | | | |
 | 2-2, the big fight | 31.3 | 28.0 | 26.2 | 24.2 |
 | 5-1 Bohan's Army, cannon battle | 20.5 | 19.4 | 19.3 | 16.8 |
@@ -47,12 +52,14 @@ Frames per second in play, against the game on a real PS3. Every figure counts t
 The PS5 figures are 0.1.14 with the US disc, one play of each level by hand on 28 December 2026.
 The European, Asian and Japanese editions were each started on the PS5 and played through the prologue battle; the full set of levels was measured on the US disc only.
 The 1-4 figures, on both consoles, are the first 158 seconds of play.
+The laptop figures are 0.2.0; the old desktop's are 0.1.14.
 The average laptop is a 2019 MacBook Pro running Windows (Intel Core i7-9750H, Radeon Pro 5500M).
+The old laptop is a 2014 MacBook Pro running Windows (Intel Core i7-4980HQ, GeForce GT 750M). It ran hot the whole time, so
+take its figures as rough.
 The old desktop has an Intel Core i7-4790 from 2014, the oldest kind of processor the game runs on, with a
 much newer graphics card (GeForce RTX 3090).
-Each PC replays the recorded button presses in real time, so the fights are alike but not identical.
-The PC figures cover seconds 10 to 240 of the 5-1 battle and seconds 30 to 185 of the 2-2 fight, three to five runs each. The
-2-2 runs came out up to 6 frames a second apart, because no two fights are alike.
+On the PCs, recorded button presses are replayed in 2-2 and 5-1, so the fights are alike but not identical; in the prologue
+nobody is at the controller.
 The game on the PS3 limits itself to 30 in play; this port goes up to 60, the most the game is made to show.
 The PS3 is a real console with the disc version 1.00 and a small frame logger.
 
@@ -67,11 +74,11 @@ the game.
 
 - **Finished once, on the PS5**: the final boss fell on 13 December 2026, in a game played from
   the start on this version.
-- **Seven levels on the PC before a release with speed changes**: the prologue battle, 1-1, the
-  opening of 1-3, a fight in 2-2, the Roach level, the Flying Fox boss fight in chapter 4 and the
-  last part of the Raven King battle run unattended. The 2-2 fight replays recorded play; in most
-  of the others nobody is at the controller. The release goes out only if none of them crashes or
-  shows a difference.
+- **Nine levels on the PC before a release**: the prologue battle, 1-1, 1-3, 1-4, a fight in 2-2, the
+  Roach level, the Flying Fox boss fight in chapter 4, the cannon battle of 5-1 and the last part of
+  the Raven King battle. In 1-3, 1-4, 2-2, the Roach level and 5-1 recorded play is replayed; in the
+  others nobody is at the controller. The release goes out only if none of them crashes or shows a
+  difference.
 - **Checked against the original code**: the fast hand-written parts have a mode that runs the
   game's own code beside them and compares the results bit for bit. Before they were switched on,
   the checks ran over millions of calls without a difference (for example 2.5 million cloth flags
@@ -146,8 +153,8 @@ Every native part keeps the translated code beside it: a switch runs the origina
 and a check mode runs both and compares the results bit for bit (memory, registers and
 transfers). That is how each one was proven before it was switched on.
 
-New in 0.1.14, on the PS5 only: 362 of the busiest functions of the game's main program run as native code too,
-made from the translated ones and compared with them. Further gains for Windows and Linux, native main among them, are planned for 0.2.0.
+On the PS5, 362 of the busiest functions of the game's main program run as native code too, made from the translated ones
+and compared with them. Since 0.2.0 the Windows and Linux programs hold that code as well, switched off.
 
 ## Controllers
 
@@ -169,6 +176,8 @@ There is no rumble: the disc's version 1.00 has none (the PS3's update 1.10 adde
 - On Windows and Linux the game starts in fullscreen. **F11** or **Alt+Enter** switches to a window and back. To start in
   a window every time, put `PS3RECOMP_FULLSCREEN=0` in `hs-env.txt`, in the folder the game was installed to.
 - `HS_SHOW_FPS=1` in the same file shows the frame rate.
+- `HS_LOCK_30FPS=1` in the same file holds the game at 30 frames a second; leave it out for 60. The game's speed stays the same.
+  On the PS5 the file is `hs-env.txt` in the title's folder.
 - Start the game with the launcher the builder makes. Third-party launcher support won't be added here; forks are welcome to add it.
 
 ### Keyboard
@@ -194,14 +203,45 @@ line (or put the `#` back).
 ## Building for a jailbroken PS5
 
 The builder runs on a Windows or Linux PC; the next two sections say how to start it. To make the PS5 version,
-choose **A jailbroken PS5** on its first page. It makes a homebrew title folder, `PPSA99202`, with the game inside; copy it to an exFAT USB drive
-as `homebrew/PPSA99202` and start it from your homebrew launcher. Leave at least 4 GB free on the
+choose **A jailbroken PS5** on its first page. It makes a homebrew title folder with the game inside, named after your disc; copy it to an
+exFAT USB drive as `homebrew/` plus that name and start it from the home screen. Leave at least 4 GB free on the
 drive besides it: at the first start the game installs about 2 GB of its own data, as on the PS3. The parts for it come with the
 builder (`tools/ps5-kit`: the PS5 payload SDK, PS5 Vulkan/RADV and the title template, each with
 its source and licence in `SOURCES.txt`). On Windows the PS5 compiler (LLVM 20) comes with it
 too; on Linux install LLVM 20 (`sudo apt install clang-20 lld-20 llvm-20` on Debian and Ubuntu).
 The PS5 build takes much longer than the PC one, about 1.5 hours on a recent 8-core PC.
-All four editions use the same title folder, so a drive holds one of them at a time.
+
+**It needs ShadowMount+ 1.7beta8 or newer.** Older versions do not show the game, because they only list titles whose ID starts
+with PPSA, CUSA or FAKE (1.7beta7 also LAPY). If you stay on an older ShadowMount+, keep using the v0.1.x releases (v0.1.14 is the last), which use
+the title ID PPSA99202. Other launchers have not been checked.
+
+Each edition is its own title, with its own tile and its own saves, so a drive can hold all four:
+
+| Edition | Folder and title ID | Tile |
+|---|---|---|
+| US | `BCUS98132` | Heavenly Sword (U.S.) |
+| Europe | `BCES00078` | Heavenly Sword (EU) |
+| Japan | `BCJS30016` | Heavenly Sword (JP) |
+| Korea (Asian software id) | `BCAS20016` | Heavenly Sword (KR) |
+
+**Copying it over.** Best is with the drive plugged into your PC. Over the network (FTP), with ShadowMount+ running, copy everything else first and
+the `sce_sys` folder last: ShadowMount+ shows the game as soon as it finds `sce_sys`, and gives up after two tries while the program is not there yet.
+If the tile appears but does not start after a network copy, load ShadowMount+ again.
+
+**Coming from v0.1.x?** Its folder is `homebrew/PPSA99202`, with your saves inside.
+
+1. Close the game.
+2. If that folder holds the same edition, rename it on the drive to the new name, for example `BCUS98132`.
+3. Copy the new folder over it; ShadowMount+ then adds the new tile. Over FTP, do this right after the rename, because it looks every 15 seconds, and
+   here copy `sce_sys` first: the program is already in the folder. Start the game when everything is copied.
+4. Delete the old tile (Options button, Delete). Do this last, after the rename.
+
+If it holds another edition, copy the new folder beside it.
+
+**Your saves come along by themselves.** They are inside the old folder, so a rename keeps them; the builder does that rename for you when it
+puts the game where the old folder is. If you copy the new folder beside an old one instead, the game looks at its first start for an
+older save of the same edition on your drives and copies the newest. It never moves, changes or deletes the old one. To copy one by hand,
+the save folder is `gamedata/dev_hdd0/home/00000001/savedata/<title ID>-GAMEAUTOSAVE` inside each title folder.
 
 If the PS5 says **CE-105773-3** when you start the game, the jailbreak was most likely lost when
 the PS5 went into rest mode: restart the PS5 fully and run the jailbreak again.
@@ -299,7 +339,7 @@ your copy of the game and must not be shared.
 On the US and European discs (version 1.00), one of the game's Havok physics workers on the PS3's SPUs can go
 to sleep for good. When its memory runs out it asks for more only once, and if another worker takes the
 refill first, it never asks again; the game then waits for it forever. That is a freeze after thrown props,
-XP jars or a chapter's end screen (we met it in RPCS3 and in early PS5 builds). We found it while porting
+XP jars or a chapter's end screen (we met it in an emulator and in early PS5 builds). We found it while porting
 and fixed it in the recompilation: the worker asks again every time it wakes to an empty slot.
 
 The same mistake sits at a second spot: a worker that wants to give memory back and finds the slot full also asks only
@@ -311,8 +351,7 @@ build of the game, already does exactly that at both spots: the original team fo
 bug themselves. The Japanese edition (BCJS30016) is that same later build. The Asian and Japanese editions are
 supported from builder 0.1.9 and 0.1.10 on.
 
-We had reported the freeze to the RPCS3 emulator project in December 2026
-([issue 20194](https://github.com/RPCS3/rpcs3/issues/20194)). It was closed as not planned, because the fix we
+We had reported the freeze to an emulator project in December 2026. It was closed as not planned, because the fix we
 offered changed the game's code rather than the emulator. The Asian edition settles where the bug lives: in the
 game's own code, which its developers changed in a later build. How often it shows depends on timing, which is
 why some setups hit it far more than others.

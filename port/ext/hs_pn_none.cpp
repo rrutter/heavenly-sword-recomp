@@ -1,5 +1,5 @@
 // What hs_hooks.cpp and main.cpp ask of native main and its test tools, in a program that has not got them: nothing to do.
-//   no pn_table.cpp among the lifted files (Windows, Linux, or a PS5 program whose native main was left out by the builder): all five
+//   no pn_table.cpp among the lifted files (a program whose native main was left out by the builder, or built with --old-memory): all five
 //   HS_PN_RELEASE (the release's native main, no lab tools): the four of hs_trap.cpp and hs_longwait.cpp
 #include "hs_native_note.h"
 struct ppu_context;

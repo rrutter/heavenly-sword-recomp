@@ -123,10 +123,18 @@ def sdl2_config(build_dir):
     return d
 
 
+def with_native(lifter, vd):
+    """Native main (scripts/native/ppu_native.py) goes into the PC program too if the lift made it. It needs the memory form of
+    HS_STORES_REPORT and HS_LOADS_FRESH, so not with --old-memory. The program runs it only with HS_PN=1 in its settings."""
+    c = vd.get("cmake", {})
+    return c.get("HS_STORES_REPORT") == "ON" and c.get("HS_LOADS_FRESH") == "ON" and lifter.native_ok()
+
+
 def configure_args(lifter, vd, build_dir, toolchain, march, jobs=None):
+    native = with_native(lifter, vd)
     args = ["-S", os.path.join(lifter.repo, "port"), "-B", build_dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
             "-DPS3RECOMP_DIR=" + lifter.sdk.replace("\\", "/"),
-            "-DRECOMP_DIR=" + lifter.rec.replace("\\", "/"),
+            "-DRECOMP_DIR=" + (lifter.nat if native else lifter.rec).replace("\\", "/"),
             "-DHS_SPU_EXTRA_DIR=" + lifter.extra.replace("\\", "/"),
             "-DPORT_SPU_INPUTS=" + lifter.elf.replace("\\", "/"),
             "-DPORT_EXTENSIONS=" + os.path.join(lifter.repo, "port", "cmake", "hs_spu_extra.cmake").replace("\\", "/"),
@@ -138,6 +146,8 @@ def configure_args(lifter, vd, build_dir, toolchain, march, jobs=None):
             "-DPython3_EXECUTABLE=" + lifter.py.replace("\\", "/")]
     for k, v in vd.get("cmake", {}).items():
         args.append("-D%s=%s" % (k, v))
+    if native:
+        args.append("-DHS_PN_LAB=OFF")               # no lab tools in a player's program
     if toolchain == "msvc":
         args += ["-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl"]
         vk = os.environ.get("VULKAN_SDK")

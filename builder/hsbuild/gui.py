@@ -15,6 +15,14 @@ from .steps import scrub
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLI = os.path.join(REPO, "builder", "hsbuild_cli.py")
+START_DIR = os.getcwd()              # the start file goes to its own folder first
+
+
+def old_memory():
+    """A file old-memory.txt beside "Heavenly Sword Builder.cmd" (its content does not matter): build with --old-memory.
+    Not on the page: for a player whose game does not start or misbehaves, named in the release notes."""
+    return any(os.path.isfile(os.path.join(d, "old-memory.txt")) for d in {START_DIR, os.path.dirname(REPO)})
+
 
 # step name in the log -> (what the player reads, share of the whole bar)
 STEPS = [("decrypt", "Reading the game", 2), ("lift_ppu", "Translating the game for your PC", 30),
@@ -142,6 +150,8 @@ class Builder:
             work = os.path.join(install, "work")
             cmd = [sys.executable, "-I", CLI, "build", source, "--work", work, "--install", install,
                    "--toolchain", toolchain, "--target", target]
+            if old_memory():
+                cmd.append("--old-memory")
             self.args = {"source": source, "install": install, "toolchain": toolchain, "target": target}
             self.state.update(running=True, done=False, error="", percent=0.0, step="", label="Starting",
                               started=time.time(), lines=[])

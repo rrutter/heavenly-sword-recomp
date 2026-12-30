@@ -336,17 +336,32 @@ void on_prepare(const char*) {
     set_default("HS_MAIN_JOBS_GROUP", "1");
     set_default("WWSJOB_BARRIER_PASS", "1");
     /* The soldiers' animation job as a native call tree with its track sampler by hand and that one's key cache; on for
-     * PS5 players since the first release, which also leave root D7E0 to the translated code. The PS5's HS_ANIM_KSEARCH is
-     * not set here: this build has no root 0x6940, it would do nothing. =0: the translated job, =2: both, compared. */
+     * PS5 players since the first release, which also leave root D7E0 to the translated code. =0: the translated job, =2: both, compared. */
     set_default("HS_ANIM_NATIVE", "1");
     set_default("HS_ANIM_NATIVE_KERNEL", "1");
     set_default("HS_ANIM_KEYCACHE", "1");
     set_default("HS_ANIM_NATIVE_SKIP", "D7E0");
+    /* More of the same job: the key search by hand (KSEARCH), sampler and key search whole in their kernels (FULL), the
+     * blending, quaternion and matrix functions as plain C (LEAF). As PS5 players have it; needs HS_ANIM_LEAF_KERNELS and the
+     * roots 6940 and 52C0 (builder/data). Compared call by call with HS_ANIM_NATIVE=2. =0 each: as before. */
+    set_default("HS_ANIM_KSEARCH", "1");
+    set_default("HS_ANIM_FULL", "1");
+    set_default("HS_ANIM_LEAF", "1");
     /* The 60 FPS cap reached instead of 55 to 57: one present a flip, and the next frame's time counted from when the
      * last was due. Prologue battle on a 9950X, by flips: 54.6 -> 59.1 to 59.3 (2026-12-25). Both or neither. On the PS5
      * in every lab flight since 232. */
     set_default("HS_PRESENT_ONCE", "1");
     set_default("PS3RECOMP_GCM_FLIP_CARRY", "1");
+    /* Geometry and textures the game has not written since are not read again to see whether they changed; every 16th still
+     * is, and compared. PS5 players' settings. Needs the build option HS_STORES_REPORT (port/cmake/hs_spu_extra.cmake, on
+     * in builder/data); a program built without it says so in the log and reads everything, as before. =0 each: off. */
+    set_default("PS3RECOMP_ENG_RANGE_WATCH_SOFT", "3");
+    set_default("PS3RECOMP_ENG_TEX_WATCH", "3");
+    /* The cache of converted geometry: a draw's entry may take four places instead of one, so two meshes no longer throw
+     * each other out every frame, and its memory is handed out in exact sizes. An entry is used only when key and content
+     * match, as before. PS5 players' settings. =1 and =0: as before. PS3RECOMP_ENG_VC_CHECK=1 compares every hit. */
+    set_default("PS3RECOMP_ENG_VC_WAYS", "4");
+    set_default("PS3RECOMP_VK_GEO_PACK", "1");
 #endif
 }
 const int g_registered = [] {

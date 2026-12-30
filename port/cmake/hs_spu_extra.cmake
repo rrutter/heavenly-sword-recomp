@@ -70,6 +70,32 @@ elseif(HS_VMX_VERIFY)
     target_compile_definitions(${PORT_TARGET} PRIVATE PPU_VMX_VERIFY=1)
     message(STATUS "lifted vector code: VERIFY build (slow)")
 endif()
+# HS_STORES_REPORT=ON: the lifted game code is compiled so that every store asks the table of watched memory, as the PS5
+# builds have it through PORT_RECOMP_OPT (port/ext/hs_mm_exp.h, level 5). The software write watch
+# (PS3RECOMP_ENG_RANGE_WATCH_SOFT, PS3RECOMP_ENG_TEX_WATCH) starts only in such a program.
+# HS_LOADS_FRESH=ON, beside it: that form's short reads always read memory again, so that no wait for another thread can be
+# folded by the compiler, and its short writes are always made, so that none can be dropped (HS_MM_LD_FRESH in hs_mm_exp.h).
+option(HS_STORES_REPORT "Lifted stores report to the software write watch" OFF)
+option(HS_LOADS_FRESH "With HS_STORES_REPORT: lifted loads and stores are never folded, dropped or moved out of a loop" OFF)
+if(HS_STORES_REPORT)
+    if(MSVC)
+        set(_hs_sr "/FI${CMAKE_CURRENT_LIST_DIR}/../ext/hs_mm_exp.h" "/DHS_MM_EXP=5")
+    else()
+        set(_hs_sr "-include" "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_mm_exp.h" "-DHS_MM_EXP=5")
+    endif()
+    if(HS_LOADS_FRESH)
+        list(APPEND _hs_sr "-DHS_MM_LD_FRESH=1")
+    endif()
+    if(EXISTS "${RECOMP_DIR}/pn_table.cpp")      # native main (below): its way in, after hs_mm_exp.h
+        if(MSVC)
+            list(APPEND _hs_sr "/FI${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn.h")
+        else()
+            list(APPEND _hs_sr "-include" "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn.h")
+        endif()
+    endif()
+    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS ${_hs_sr})
+    message(STATUS "Lifted sources:  stores report to the software write watch")
+endif()
 # The game's 30/60 Hz frame pacing (HS_FPS_LOG, HS_FPS60).
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_fps.cpp")
 target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_drops.cpp")   # dropped accesses counted by place
@@ -925,8 +951,12 @@ endif()
 # Native call trees for the game's PPU code (scripts/native/ppu_native.py, HS_PN): only with a source folder that has them
 if(EXISTS "${RECOMP_DIR}/pn_table.cpp")
     # without these the lifted code never enters the native one, or the two store differently: stop here, not in the game
-    if(NOT PORT_RECOMP_OPT MATCHES "ext/hs_pn\\.h" OR NOT PORT_RECOMP_OPT MATCHES "ext/hs_mm_exp\\.h" OR NOT PORT_RECOMP_OPT MATCHES "HS_MM_EXP=5( |$)")
-        message(FATAL_ERROR "native main needs ext/hs_mm_exp.h, HS_MM_EXP=5 and ext/hs_pn.h in PORT_RECOMP_OPT, it is: ${PORT_RECOMP_OPT}")
+    # (the PC builds: HS_STORES_REPORT=ON and HS_LOADS_FRESH=ON put the same three in, above)
+    if(HS_STORES_REPORT AND NOT HS_LOADS_FRESH)
+        message(FATAL_ERROR "native main with HS_STORES_REPORT=ON needs HS_LOADS_FRESH=ON as well")
+    endif()
+    if(NOT HS_STORES_REPORT AND (NOT PORT_RECOMP_OPT MATCHES "ext/hs_pn\\.h" OR NOT PORT_RECOMP_OPT MATCHES "ext/hs_mm_exp\\.h" OR NOT PORT_RECOMP_OPT MATCHES "HS_MM_EXP=5( |$)"))
+        message(FATAL_ERROR "native main needs ext/hs_mm_exp.h, HS_MM_EXP=5 and ext/hs_pn.h in PORT_RECOMP_OPT (or HS_STORES_REPORT=ON and HS_LOADS_FRESH=ON), it is: ${PORT_RECOMP_OPT}")
     endif()
     target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_pn.cpp")
     set(_pn_lab OFF)
@@ -939,6 +969,9 @@ if(EXISTS "${RECOMP_DIR}/pn_table.cpp")
         target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_trap.cpp")   # test flights: the memory traps, off without HS_TRAP
         target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_longwait.cpp")   # lab: names what main waited for in a very long frame, off without HS_LONGWAIT
         target_sources(${PORT_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_fight.cpp")   # lab, PC: a fight recorded once and played back, off without HS_FIGHT_REC / HS_FIGHT_PLAY
+        if(NOT HS_PHYS_VERIFY_HOOKS)      # no hs_phys_verify.c in this program: nothing to count there
+            set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/../ext/hs_longwait.cpp" APPEND PROPERTY COMPILE_DEFINITIONS HS_NO_PHYS_NATIVE)
+        endif()
     else()
         if(PORT_RECOMP_OPT MATCHES "HS_PN_(MEM)?CHECK")
             message(FATAL_ERROR "HS_PN_LAB=OFF is the release form: it has no check")

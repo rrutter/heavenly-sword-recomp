@@ -26,12 +26,17 @@ set "PS3RECOMP_FULLSCREEN=1"
 if exist "%HERE%hs-env.txt" (
   for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%HERE%hs-env.txt") do set "%%a=%%b"
 )
+rem HS_LOCK_30FPS=1 in hs-env.txt: 30 frames a second at most, one every 33.333 ms (a GCM_FLIP_PERIOD_US of the player's own wins)
+set "LOCK30="
+if "!HS_LOCK_30FPS:~0,1!"=="1" if not defined GCM_FLIP_PERIOD_US set "LOCK30=1"
+if defined LOCK30 set "GCM_FLIP_PERIOD_US=33333"
 if not exist "%HERE%play" mkdir "%HERE%play"
 cd /d "%HERE%play"
 rem the log's first lines say what made this game and what it runs on (for bug reports)
 echo Heavenly Sword Builder @VERSION@> "%HERE%play\play.log"
 echo CPU: !PROCESSOR_IDENTIFIER!, !NUMBER_OF_PROCESSORS! logical processors>> "%HERE%play\play.log"
 ver >> "%HERE%play\play.log"
+if defined LOCK30 echo 30 FPS lock: on, from HS_LOCK_30FPS=1 in hs-env.txt>> "%HERE%play\play.log"
 "%HERE%HeavenlySword.exe" "%HERE%game\EBOOT.elf" "%HERE%disc" >> "%HERE%play\play.log" 2>&1
 """
 
@@ -45,11 +50,15 @@ export PS3RECOMP_FULLSCREEN=1
 if [ -f "$HERE/hs-env.txt" ]; then
   while IFS='=' read -r k v || [ -n "$k" ]; do case "$k" in ''|'#'*) ;; *) export "$k=$v";; esac; done < "$HERE/hs-env.txt"
 fi
+# HS_LOCK_30FPS=1 in hs-env.txt: 30 frames a second at most, one every 33.333 ms (a GCM_FLIP_PERIOD_US of the player's own wins)
+LOCK30=
+case "${HS_LOCK_30FPS:-}" in 1*) if [ -z "${GCM_FLIP_PERIOD_US:-}" ]; then LOCK30=1; export GCM_FLIP_PERIOD_US=33333; fi;; esac
 mkdir -p "$HERE/play" && cd "$HERE/play"
 # the log's first lines say what made this game and what it runs on (for bug reports)
 { echo "Heavenly Sword Builder @VERSION@"
   echo "CPU: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ //'), $(nproc 2>/dev/null) logical processors"
-  echo "System: $(uname -sr)"; } > "$HERE/play/play.log"
+  echo "System: $(uname -sr)"
+  if [ -n "$LOCK30" ]; then echo "30 FPS lock: on, from HS_LOCK_30FPS=1 in hs-env.txt"; fi; } > "$HERE/play/play.log"
 exec "$HERE/HeavenlySword" "$HERE/game/EBOOT.elf" "$HERE/disc" >> "$HERE/play/play.log" 2>&1
 """
 
@@ -58,6 +67,8 @@ ENV_TEMPLATE = """# Heavenly Sword settings: NAME=value, one per line. Lines sta
 # The game starts in fullscreen. Remove the # in front of PS3RECOMP_FULLSCREEN=0 below to start in a window.
 # F11 or Alt+Enter switches between the two while you play.
 # PS3RECOMP_FULLSCREEN=0
+# The game runs at up to 60 frames a second. Remove the # in front of HS_LOCK_30FPS=1 below for 30 at most. Game speed stays the same.
+# HS_LOCK_30FPS=1
 # Meme mode (a joke, PC only): remove the # in front of moarframes=true below to show blended frames between
 # the real ones as fast as your PC can, counted in the corner. The game itself still runs at its own speed.
 # moarframes=true
@@ -94,7 +105,9 @@ def install_game_files(src, files, dest, cb=None, sub="disc"):
             cb(done, total, p)
 
 
-def install_build(exe, elf, dest, bmp=None):
+def install_build(exe, elf, dest, bmp=None, note=""):
+    """note: a build made with a special option says so in play.log's first line (bug reports)."""
+    version = __version__ + (", " + note if note else "")
     os.makedirs(os.path.join(dest, "game"), exist_ok=True)
     win = exe.lower().endswith(".exe")
     target = os.path.join(dest, "HeavenlySword.exe" if win else "HeavenlySword")
@@ -102,11 +115,11 @@ def install_build(exe, elf, dest, bmp=None):
     shutil.copy2(elf, os.path.join(dest, "game", "EBOOT.elf"))
     if win:
         with open(os.path.join(dest, "Play Heavenly Sword.cmd"), "w", newline="\r\n", encoding="utf-8") as f:
-            f.write(LAUNCH_CMD.replace("@VERSION@", __version__))
+            f.write(LAUNCH_CMD.replace("@VERSION@", version))
     else:
         p = os.path.join(dest, "play.sh")
         with open(p, "w", newline="\n", encoding="utf-8") as f:
-            f.write(LAUNCH_SH.replace("@VERSION@", __version__))
+            f.write(LAUNCH_SH.replace("@VERSION@", version))
         os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         if bmp and os.path.isfile(bmp):              # the window's icon, made from the player's own disc (appicon.py)
             shutil.copy2(bmp, os.path.join(dest, "HeavenlySword.bmp"))

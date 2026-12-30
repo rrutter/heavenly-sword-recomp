@@ -3,6 +3,8 @@
 #
 # Take the # off the next line for a frames-per-second counter on screen.
 # HS_SHOW_FPS=1
+# HS_LOCK_30FPS=1 holds the game at 30 frames a second; leave it out for 60. Take the # off the next line to turn it on.
+# HS_LOCK_30FPS=1
 
 HS_AUDIO_CPU=10
 HS_AUDIO_EXCL=1

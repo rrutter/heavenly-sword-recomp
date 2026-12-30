@@ -35,12 +35,15 @@
   },
   "cmake": {
     "HS_ANIM_NATIVE_TREES": "ON",
-    "HS_ANIM_ROOTS": "D7E0 10EE8",
+    "HS_ANIM_ROOTS": "D7E0 10EE8 6940 52C0",
+    "HS_ANIM_LEAF_KERNELS": "ON",
     "HS_ANIM_FI_FINITE": "ON",
     "HS_BS_NATIVE_TREES": "ON",
     "HS_FLAGS_NATIVE_TREES": "ON",
     "HS_CLIP_NATIVE_TREES": "ON",
-    "HS_SPU_RZ_IMAGES": "spu_33884ea3,spu_71a901c9,spu_00cf582e"
+    "HS_SPU_RZ_IMAGES": "spu_33884ea3,spu_71a901c9,spu_00cf582e",
+    "HS_STORES_REPORT": "ON",
+    "HS_LOADS_FRESH": "ON"
   },
   "ps5": {
     "_about": "The PS5 build's game settings, as the gold PS5 build (flight 119 onward); the platform flags are in hsbuild/ps5.py.",

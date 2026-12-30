@@ -68,6 +68,7 @@ extern int hs_port_main(int argc, char** argv);
 #include "hs_wait_probe.h"
 int hs_wait_probe::pin(int cpu) { return scePthreadSetaffinity(pthread_self(), 1ull << cpu); }
 #include "hs_lineup.h"
+#include "hs_save_over.h"
 #include "hs_vblank.h"
 
 /* ---------------------------------------------------------------------------
@@ -1832,6 +1833,8 @@ extern "C" int ps5_title_main(void)
     setenv("PS3_VFS_ROOT", kDisc, 0);
     /* saves and trophies under the title folder, by absolute path: "./gamedata"
      * was never created on the console (relative paths do not reach /app0) */
+    /* the first start of a new title folder: this edition's save from an older one beside it (v0.1.x: PPSA99202) */
+    hs_save_over::run("/app0", std::string(kDisc) + "/PS3_GAME/PARAM.SFO", launch, hs_save_over::places(), [](const char* m) { say("%s", m); });
     mkdir("/app0/gamedata", 0777);
     /* Bench mode: /app0/hs-bench.txt present. The PC bench's run, unattended:
      * a separate save root restored every launch from /app0/bench-save (the

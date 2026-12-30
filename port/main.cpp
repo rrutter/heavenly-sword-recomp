@@ -440,6 +440,26 @@ static void present_guest_frame(int where)   /* 0 the tick's pending flip, 1 the
     }
 }
 
+#if defined(PS3RECOMP_RSX_VULKAN) && !defined(__PROSPERO__)
+/* No graphics, or no window where one was asked for: say what was missing where a player sees it and end, exit code 4,
+ * instead of running on without a picture. The same form as no_memory_message. PS3RECOMP_VK_WINDOW=0 (tests without a
+ * screen) asks for no window and is not stopped. */
+extern "C" const char* rsx_vulkan_backend_why(int init_ok);
+static void no_graphics_message(const char* why)
+{
+    char msg[768];
+    snprintf(msg, sizeof msg, "Heavenly Sword could not start its graphics.\n\nThe reason: %s.\n\n"
+             "Install the latest driver for your graphics card, then start the game again. The card must support Vulkan.\n", why);
+    fputs(msg, stderr); fflush(stderr);
+#ifdef _WIN32
+    MessageBoxA(NULL, msg, "Heavenly Sword", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+#else
+    { FILE* t = fopen("/dev/tty", "w"); if (t) { fputs(msg, t); fclose(t); } }
+#endif
+    _Exit(4);
+}
+#endif
+
 static DWORD WINAPI frame_clock(LPVOID)
 {
     ps3_thread_name("rsx frame");   /* profiles; PS3_THREAD_PIN places it by this name */
@@ -449,6 +469,9 @@ static DWORD WINAPI frame_clock(LPVOID)
     int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);
     fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
             rsx_ok ? "OK -- window open" : "FAILED");
+#if defined(PS3RECOMP_RSX_VULKAN) && !defined(__PROSPERO__)
+    if (const char* why = rsx_vulkan_backend_why(rsx_ok)) no_graphics_message(why);      /* does not return */
+#endif
 
     unsigned  last_flip = 0;
     /* PORT_VBLANK_US: the synthesized vblank period (default 16667 us, 60 Hz).
@@ -656,6 +679,24 @@ static void geo_memory(void)
             r == 0 ? "ok" : "REFUSED, geometry goes today's way", (unsigned)r);
 }
 #endif
+#if !defined(__PROSPERO__)
+/* The PC would not set the game's 4 GB of address space aside: say so where a player sees it, not only in play.log.
+ * The same form as hs_cpu_check.c: a box on Windows, the terminal on Linux (play.sh sends stderr to the log), exit 3. */
+static void no_memory_message(void)
+{
+    static const char msg[] = "Heavenly Sword could not start: this PC did not give it the memory it needs.\n\n"
+#ifdef _WIN32
+        "Close other programs or restart the PC, then start the game again.\n";
+    fputs(msg, stderr); fflush(stderr);
+    MessageBoxA(NULL, msg, "Heavenly Sword", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+#else
+        "Close other programs and start the game again. If a memory limit is set (ulimit -v), remove it first.\n";
+    fputs(msg, stderr); fflush(stderr);
+    { FILE* t = fopen("/dev/tty", "w"); if (t) { fputs(msg, t); fclose(t); } }
+#endif
+    _Exit(3);
+}
+#endif
 
 static bool alloc_guest_vm(void)
 {
@@ -831,6 +872,9 @@ int main(int argc, char** argv)
 
     if (!alloc_guest_vm()) {
         fprintf(stderr, "ERROR: could not allocate the guest address space\n");
+#if !defined(__PROSPERO__)
+        no_memory_message();          /* does not return */
+#endif
         return 1;
     }
 

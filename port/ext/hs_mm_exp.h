@@ -82,6 +82,20 @@ __attribute__((noinline)) static void hs_x_w64_cold(uint64_t a, uint64_t v) { HS
 #define HS_X_SLOW64(m, a, v) (vm_write64)(a, v)
 #endif
 
+#if HS_MM_LD_FRESH      /* CMake HS_LOADS_FRESH, the PC builds: reads and writes of 2, 4 and 8 bytes */
+typedef uint16_t __attribute__((aligned(1), may_alias)) hs_x_u16;
+typedef uint32_t __attribute__((aligned(1), may_alias)) hs_x_u32;
+typedef uint64_t __attribute__((aligned(1), may_alias)) hs_x_u64;
+/* Every short write really happens, once, and stays before or after the other
+ * short accesses as the game has it. As a plain copy (the PS5) a compiler may drop
+ * a write it can prove useless; seen with a planted case, LLVM 20 and 22: a value
+ * written back unchanged to where it was just read. The two forms give nearly the
+ * same machine code: 3,877,661 and 3,877,645 instructions in 1,274 functions. */
+#define HS_X_ST(bits, p, v) (*(volatile hs_x_u##bits*)(p) = (v))
+#else
+#define HS_X_ST(bits, p, v) memcpy((p), &(v), (bits) / 8)
+#endif
+
 #if HS_MM_EXP >= 1
 static inline int hs_x_st(const ppu_mm* m, uint32_t ea, uint32_t n)
 {
@@ -110,7 +124,7 @@ static inline void vm_write16_x(const ppu_mm* m, uint64_t a, uint16_t v)
     const uint32_t ea = (uint32_t)a;
     if (hs_x_st(m, ea, 2)) {
         const uint16_t be = __builtin_bswap16(v);
-        memcpy(m->vb + ea, &be, 2);
+        HS_X_ST(16, m->vb + ea, be);
         return; }
     HS_X_SLOW16(m, a, v);
 }
@@ -119,7 +133,7 @@ static inline void vm_write32_x(const ppu_mm* m, uint64_t a, uint32_t v)
     const uint32_t ea = (uint32_t)a;
     if (hs_x_st(m, ea, 4) && __builtin_expect(ea != m->put, 1)) {
         const uint32_t be = __builtin_bswap32(v);
-        memcpy(m->vb + ea, &be, 4);
+        HS_X_ST(32, m->vb + ea, be);
         return; }
     HS_X_SLOW32(m, a, v);
 }
@@ -128,7 +142,7 @@ static inline void vm_write64_x(const ppu_mm* m, uint64_t a, uint64_t v)
     const uint32_t ea = (uint32_t)a;
     if (hs_x_st(m, ea, 8)) {
         const uint64_t be = __builtin_bswap64(v);
-        memcpy(m->vb + ea, &be, 8);
+        HS_X_ST(64, m->vb + ea, be);
         return; }
     HS_X_SLOW64(m, a, v);
 }
@@ -139,26 +153,39 @@ static inline void vm_write64_x(const ppu_mm* m, uint64_t a, uint64_t v)
 #endif /* HS_MM_EXP >= 1 */
 
 #if HS_MM_EXP == 2 || HS_MM_EXP >= 4
+/* HS_MM_LD_FRESH=1 (CMake HS_LOADS_FRESH, the PC builds): every 2, 4 and 8-byte
+ * read really happens. As a plain copy (0, as the PS5 has it) the compiler may
+ * assume that no other thread changes the value: it may take the read out of a
+ * loop that waits for an SPU task or another PPU thread, or delete the loop.
+ * Shown with planted loops, clang, -O3: waits on a 2 and an 8-byte mark were
+ * gone. The ordinary accessors in ppu_recomp.h read aligned values atomically
+ * and never had this. volatile with byte alignment: one plain mov at any
+ * address, whole if the address is aligned, never folded or moved out. */
+#if HS_MM_LD_FRESH
+#define HS_X_LD(bits, v, p) (v) = *(const volatile hs_x_u##bits*)(p)
+#else
+#define HS_X_LD(bits, v, p) memcpy(&(v), (p), (bits) / 8)
+#endif
 static inline uint8_t vm_read8_x(const ppu_mm* m, uint64_t a)
 {
     return __atomic_load_n(m->vb + (uint32_t)a, __ATOMIC_RELAXED);
 }
 static inline uint16_t vm_read16_x(const ppu_mm* m, uint64_t a)
 {
-    uint16_t v; memcpy(&v, m->vb + (uint32_t)a, 2);
+    uint16_t v; HS_X_LD(16, v, m->vb + (uint32_t)a);
     return __builtin_bswap16(v);
 }
 static inline uint32_t vm_read32_x(const ppu_mm* m, uint64_t a)
 {
     const uint32_t ea = (uint32_t)a;
     if (__builtin_expect(ea != m->poll, 1)) {
-        uint32_t v; memcpy(&v, m->vb + ea, 4);
+        uint32_t v; HS_X_LD(32, v, m->vb + ea);
         return __builtin_bswap32(v); }
     return (vm_read32)(a);
 }
 static inline uint64_t vm_read64_x(const ppu_mm* m, uint64_t a)
 {
-    uint64_t v; memcpy(&v, m->vb + (uint32_t)a, 8);
+    uint64_t v; HS_X_LD(64, v, m->vb + (uint32_t)a);
     return __builtin_bswap64(v);
 }
 #define vm_read8_mm  vm_read8_x

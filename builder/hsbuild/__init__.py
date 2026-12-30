@@ -11,4 +11,4 @@ Pipeline (each step resumable, see steps.py):
 
 Nothing here holds game code, data or keys. The game only ever comes from the player's copy.
 """
-__version__ = "0.1.14"
+__version__ = "0.2.0"

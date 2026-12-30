@@ -197,7 +197,7 @@ void init(ppu_context* ctx)
 {
     static std::once_flag f;
     std::call_once(f, [ctx] {
-        const char* e = std::getenv("HS_PN"); int on = e && *e ? std::atoi(e) : 0; const char* off = "HS_PN=0 in the settings";
+        const char* e = std::getenv("HS_PN"); int on = e && *e ? std::atoi(e) : 0; const char* off = e && *e ? "HS_PN=0 in the settings" : "not switched on (HS_PN=1 in hs-env.txt runs it)";
 #ifdef HS_PN_RELEASE
         on = on != 0;
 #endif
@@ -349,7 +349,9 @@ __attribute__((noinline)) void trail()
 }
 bool safe_copy(void* d, uint32_t ea, uint32_t n)
 {
-#ifdef _WIN32
+#if defined(__MINGW32__)      /* no __try in C++ there. A page the game never touched answers "not there": the call is then not compared, never compared wrongly */
+    SIZE_T got = 0; if (ReadProcessMemory(GetCurrentProcess(), vm_base + ea, d, n, &got) && got == n) return true; memset(d, 0, n); return false;
+#elif defined(_WIN32)
     __try { memcpy(d, vm_base + ea, n); return true; } __except (1) { memset(d, 0, n); return false; }
 #else
     memcpy(d, vm_base + ea, n); return true;
@@ -415,7 +417,12 @@ extern "C" int hs_pn_thr(uint32_t addr, ppu_context* ctx)
 /* told once where the main thread is known (hs_hooks.cpp): PN_ENTRY takes number 1 for it */
 extern "C" void hs_pn_main_is(ppu_context* ctx)
 {
-    if (ctx->thread_id != 1) std::fprintf(stderr, "[pn] MAIN IS THREAD %u, NOT 1: native code will not run on it\n", (unsigned)ctx->thread_id); else std::fprintf(stderr, "[pn] main is thread 1; other threads run the %s code\n", std::getenv("HS_PN_ALL") && std::atoi(std::getenv("HS_PN_ALL")) ? "NATIVE" : "old");
+#ifdef HS_PN_RELEASE
+    const bool all = hs_pn_on > 0;      /* hs_pn_thr says yes to every thread, whatever HS_PN_ALL is */
+#else
+    const bool all = std::getenv("HS_PN_ALL") && std::atoi(std::getenv("HS_PN_ALL"));
+#endif
+    if (ctx->thread_id != 1) std::fprintf(stderr, "[pn] MAIN IS THREAD %u, NOT 1: native code will not run on it\n", (unsigned)ctx->thread_id); else std::fprintf(stderr, "[pn] main is thread 1; other threads run the %s code\n", all ? "NATIVE" : "old");
 }
 extern "C" int hs_pn_enter(uint32_t addr, ppu_context* ctx, void (*native)(ppu_context*), void (*lifted)(ppu_context*))
 {
