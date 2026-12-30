@@ -46,13 +46,14 @@ Frames per second in play, against the game on a real PS3. Every figure counts t
 | 2-2, the big fight | 24.7 | 21.9 | 26.2 | 24.2 |
 | 5-1 Bohan's Army, cannon battle | 16.4 | 15.1 | 19.3 | 16.8 |
 | **Old desktop**, Windows | | | | |
-| 2-2, the big fight | 31.3 | 28.0 | 26.2 | 24.2 |
-| 5-1 Bohan's Army, cannon battle | 20.5 | 19.4 | 19.3 | 16.8 |
+| Prologue, army battle | 25.6 | 25.2 | 21.0 | 21.0 |
+| 2-2, the big fight | 36.8 | 30.5 | 26.2 | 24.2 |
+| 5-1 Bohan's Army, cannon battle | 22.7 | 20.8 | 19.3 | 16.8 |
 
 The PS5 figures are 0.1.14 with the US disc, one play of each level by hand on 28 December 2026.
 The European, Asian and Japanese editions were each started on the PS5 and played through the prologue battle; the full set of levels was measured on the US disc only.
 The 1-4 figures, on both consoles, are the first 158 seconds of play.
-The laptop figures are 0.2.0; the old desktop's are 0.1.14.
+The laptop and desktop figures are 0.2.0.
 The average laptop is a 2019 MacBook Pro running Windows (Intel Core i7-9750H, Radeon Pro 5500M).
 The old laptop is a 2014 MacBook Pro running Windows (Intel Core i7-4980HQ, GeForce GT 750M). It ran hot the whole time, so
 take its figures as rough.
