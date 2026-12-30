@@ -260,7 +260,8 @@ follow the page it opens in your browser (served on 127.0.0.1 only, never on the
 4. It compiles it for your PC.
 5. It installs the game with a **Play Heavenly Sword** launcher.
 
-About 10 to 15 minutes on a recent 8-core PC. The game only ever exists on your machine.
+It took 15 to 17 minutes on our 16-core desktop, compiling two files at a time; a slower processor takes longer.
+The game only ever exists on your machine.
 
 What the zip contains (no game files):
 
