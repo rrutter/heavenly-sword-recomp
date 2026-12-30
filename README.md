@@ -210,7 +210,8 @@ drive besides it: at the first start the game installs about 2 GB of its own dat
 builder (`tools/ps5-kit`: the PS5 payload SDK, PS5 Vulkan/RADV and the title template, each with
 its source and licence in `SOURCES.txt`). On Windows the PS5 compiler (LLVM 20) comes with it
 too; on Linux install LLVM 20 (`sudo apt install clang-20 lld-20 llvm-20` on Debian and Ubuntu).
-The PS5 build takes much longer than the PC one, about 1.5 hours on a recent 8-core PC.
+The PS5 build took 15 to 26 minutes on our 16-core desktop, the PC build 15 to 17, compiling two to four files at a time.
+A PC with less memory or a slower processor takes longer.
 
 **It needs ShadowMount+ 1.7beta8 or newer.** Older versions do not show the game, because they only list titles whose ID starts
 with PPSA, CUSA or FAKE (1.7beta7 also LAPY). If you stay on an older ShadowMount+, keep using the v0.1.x releases (v0.1.14 is the last), which use
