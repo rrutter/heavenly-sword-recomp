@@ -50,7 +50,7 @@ Frames per second in play, against the game on a real PS3. Every figure counts t
 | 2-2, the big fight | 36.8 | 30.5 | 26.2 | 24.2 |
 | 5-1 Bohan's Army, cannon battle | 22.7 | 20.8 | 19.3 | 16.8 |
 
-The PS5 figures are 0.1.14 with the US disc, one play of each level by hand on 28 December 2026.
+The PS5 figures are 0.1.14 with the US disc, one play of each level by hand on 28 December 2026. The PS5 version of 0.2.0 has the same game code, so we did not measure it again.
 The European, Asian and Japanese editions were each started on the PS5 and played through the prologue battle; the full set of levels was measured on the US disc only.
 The 1-4 figures, on both consoles, are the first 158 seconds of play.
 The laptop and desktop figures are 0.2.0.
