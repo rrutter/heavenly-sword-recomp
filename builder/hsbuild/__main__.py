@@ -90,8 +90,9 @@ def cmd_build(a):
             return subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
         except OSError:
             return ""
-    rev = git_rev(REPO) or __version__
-    srev = git_rev(lifter.sdk) or __version__
+    # the version always counts: a builder unzipped somewhere inside a git folder of the player's gets that folder's revision
+    rev = git_rev(REPO) + __version__
+    srev = git_rev(lifter.sdk) + __version__
     if vd.get("base_version"):           # another edition: the port's tree with its addresses, in <work>/src
         with open(os.path.join(DATA, map_name(vd, copy["version_data"])), "rb") as f:
             map_fp = hashlib.sha256(f.read()).hexdigest()

@@ -132,7 +132,7 @@ def port_args(lifter, vd, bdir):
 def build_port(lifter, vd, ps5dir, jobs=None):
     env = _env()
     bdir = os.path.join(ps5dir, "port")
-    os.makedirs(bdir, exist_ok=True)
+    cc.fresh_dir(bdir, os.path.join(lifter.sdk, ".."))
     lifter.run(_cmake(env), *port_args(lifter, vd, bdir), env=env, script=False)
     lifter.run(_cmake(env), "--build", bdir, "--", "-j", str(jobs or cc.default_jobs()), env=env, script=False)
     for a in ("libMyGameRecomp.a", "ps3recomp_sdk/libps3recomp_runtime.a"):

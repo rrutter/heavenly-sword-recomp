@@ -201,6 +201,9 @@ def explain(lines):
         return "The drive ran out of space. Free some space, then press Build again."
     if "MemoryError" in text or "out of memory" in text.lower():
         return "The PC ran out of memory. Close other programs, then press Build again."
+    if "compile folder could not be removed" in text or "is a link to another folder" in text:          # compile.fresh_dir
+        return ("The last version's compile folder (work, in the install folder) could not be removed. Close the programs that use it, "
+                "or delete the work folder yourself, then press Build again. Your saves and settings are not in it.")
     if "lacks FMA3" in text:
         from .cpu import NEEDS
         return "This processor lacks FMA3, so the game cannot run on this PC. " + NEEDS

@@ -8,7 +8,7 @@ Toolchains:
 
 The march is the public baseline unless `march` is given (the project's own play build uses znver5).
 """
-import glob, os, shutil, subprocess
+import glob, os, shutil, subprocess, time
 
 from .pipeline import REPO
 
@@ -226,6 +226,50 @@ def linux_env():
     return env
 
 
+def _is_link(p):
+    return os.path.islink(p) or getattr(os.path, "isjunction", lambda q: False)(p)
+
+
+def fresh_dir(build_dir, source):
+    """The compile folder, emptied if another builder version, or a builder in another folder, made it. CMake stops when the source folder has
+    moved. And Ninja goes by dates: a file unzipped from a newer builder can be older than the player's last build, and the old code would stay.
+    The same builder in the same place keeps the folder, so an interrupted build goes on where it stopped.
+
+    It is moved aside in one step before anything is deleted: a file in use stops the move, and no half-deleted folder is ever built on.
+    Only build_dir and that one name beside it go. Links inside are removed as links (shutil.rmtree), never followed."""
+    from . import __version__
+    build_dir = os.path.abspath(build_dir)
+    head, base = os.path.split(build_dir)
+    aside = os.path.join(head, "_" + base[1:])                         # as long as the first name: no path grows past Windows' limit
+    mark = os.path.join(build_dir, "made-by.txt")
+    want = "\n".join([__version__, os.path.normcase(os.path.abspath(source)), os.path.normcase(build_dir)]).encode("utf-8", "surrogateescape")
+    for p in (build_dir, aside):
+        if _is_link(p):
+            raise RuntimeError("%s is a link to another folder. Remove the link, then start the build again." % p)
+    have = None
+    if os.path.isfile(mark):
+        with open(mark, "rb") as f:
+            have = f.read()
+    for tries in range(5):                                             # a virus scanner lets go after a moment
+        try:
+            if os.path.isdir(aside):
+                shutil.rmtree(aside)
+            if have != want and os.path.isdir(build_dir):
+                os.rename(build_dir, aside)
+                shutil.rmtree(aside)
+            break
+        except OSError as e:
+            if tries == 4:
+                raise RuntimeError("The last version's compile folder could not be removed: %s (%s). Close the programs that use it, or "
+                                   "delete it yourself, then start the build again. Your saves and settings are not in it."
+                                   % (aside if os.path.isdir(aside) else build_dir, e.strerror or e))
+            time.sleep(1)
+    if not os.path.isdir(build_dir):
+        os.makedirs(build_dir)
+        with open(mark, "wb") as f:
+            f.write(want)
+
+
 def build(lifter, vd, build_dir, toolchain="msvc", march="", jobs=None, src=None, log=None):
     env = dict(os.environ)
     if toolchain == "msvc":
@@ -235,7 +279,7 @@ def build(lifter, vd, build_dir, toolchain="msvc", march="", jobs=None, src=None
     elif toolchain == "clang":
         env = linux_env()
     cmake = shutil.which("cmake", path=next(v for k, v in env.items() if k.upper() == "PATH")) or "cmake"
-    os.makedirs(build_dir, exist_ok=True)
+    fresh_dir(build_dir, os.path.join(lifter.sdk, ".."))
     args = configure_args(lifter, vd, build_dir, toolchain, march)
     if src is not None:                              # the program's name and icon, from the player's own disc
         from . import __version__, appicon
